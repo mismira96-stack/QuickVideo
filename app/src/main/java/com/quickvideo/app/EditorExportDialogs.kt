@@ -5,11 +5,15 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -35,14 +39,14 @@ object EditorExportDialogs {
 
         fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 
-        val surface = Color.parseColor("#222427")
-        val foreground = Color.parseColor("#F0F2F4")
-        val secondaryText = Color.parseColor("#C0C5CA")
-        val accent = Color.parseColor("#009CE9")
+        val surface = EditorUi.surface
+        val foreground = EditorUi.text
+        val secondaryText = EditorUi.secondary
+        val accent = EditorUi.accent
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(12))
-            setBackgroundColor(surface)
+            setPadding(dp(20), dp(20), dp(20), dp(16))
+            background = EditorUi.background(activity, surface, 18)
         }
         val scroll = ScrollView(activity).apply { addView(container) }
         val dialog = AlertDialog.Builder(activity).setView(scroll).create()
@@ -91,9 +95,12 @@ object EditorExportDialogs {
             val buttons = options.mapIndexed { index, option ->
                 label(titleFor(option), 13f, foreground).apply {
                     gravity = Gravity.CENTER
-                    minHeight = dp(44)
+                    minHeight = dp(48)
+                    maxLines = 1
+                    isFocusable = true
                     setPadding(dp(4), dp(4), dp(4), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        if (option == ExportResolution.ORIGINAL) 1.6f else 1f).apply {
                         if (index > 0) marginStart = dp(6)
                     }
                     row.addView(this)
@@ -105,8 +112,8 @@ object EditorExportDialogs {
                     val active = options[index] == selected
                     button.isSelected = active
                     button.background = GradientDrawable().apply {
-                        cornerRadius = dp(7).toFloat()
-                        setColor(if (active) Color.parseColor("#213C4D") else Color.parseColor("#2C2E31"))
+                        cornerRadius = dp(EditorUi.BUTTON_RADIUS_DP).toFloat()
+                        setColor(if (active) EditorUi.selected else EditorUi.raised)
                         if (active) setStroke(dp(1), accent)
                     }
                 }
@@ -140,23 +147,28 @@ object EditorExportDialogs {
             minHeight = dp(44)
             setPadding(dp(18), 0, dp(18), 0)
             setOnClickListener { dialog.dismiss() }
+            EditorUi.button(this, activity)
         })
-        actionRow.addView(label("저장", 14f, Color.parseColor("#071C28"), bold = true).apply {
+        actionRow.addView(label("저장", 14f, Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
             minHeight = dp(44)
             setPadding(dp(24), 0, dp(24), 0)
             background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
+                cornerRadius = dp(EditorUi.BUTTON_RADIUS_DP).toFloat()
                 setColor(accent)
             }
             setOnClickListener {
                 dialog.dismiss()
                 startExportProcess(activity, clips, chosenRes, chosenFps, aspectRatioOption)
             }
+            EditorUi.button(this, activity, primary = true)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8)
+            }
         })
         container.addView(actionRow)
 
-        dialog.show()
+        EditorUi.show(dialog, activity)
     }
 
     private fun startExportProcess(
@@ -171,21 +183,27 @@ object EditorExportDialogs {
         val box = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(28), dp(26), dp(28), dp(22))
-            setBackgroundColor(Color.parseColor("#181D2C"))
+            setPadding(dp(20), dp(24), dp(20), dp(16))
+            background = EditorUi.background(activity, EditorUi.surface, 18)
         }
 
         val title = TextView(activity).apply {
-            text = "동영상을 저장하고 있습니다..."
+            text = "동영상 저장 중"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
         }
         box.addView(title)
+        box.addView(TextView(activity).apply {
+            text = "완료될 때까지 앱을 열어 두세요."
+            setTextColor(EditorUi.secondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(8), 0, 0)
+        })
 
         val percentView = TextView(activity).apply {
             text = "0%"
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(14), 0, dp(10))
@@ -195,9 +213,11 @@ object EditorExportDialogs {
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(EditorUi.accent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(EditorUi.raised)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(10)
+                dp(4)
             ).apply {
                 bottomMargin = dp(18)
             }
@@ -212,7 +232,7 @@ object EditorExportDialogs {
 
         val cancelBtn = TextView(activity).apply {
             text = "취소"
-            setTextColor(Color.parseColor("#AAAEC2"))
+            setTextColor(EditorUi.secondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setPadding(dp(16), dp(8), dp(16), dp(8))
             setOnClickListener {
@@ -220,9 +240,11 @@ object EditorExportDialogs {
                 progressDialog.dismiss()
                 Toast.makeText(activity, "저장이 취소되었습니다.", Toast.LENGTH_SHORT).show()
             }
+            EditorUi.button(this, activity)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         box.addView(cancelBtn)
-        progressDialog.show()
+        EditorUi.show(progressDialog, activity)
 
         cancelExport = VideoExporter.exportProject(
             context = activity,
@@ -249,34 +271,47 @@ object EditorExportDialogs {
         )
     }
 
-    private fun showExportCompleteDialog(activity: Activity, savedUri: Uri, fileName: String) {
+    internal fun showExportCompleteDialog(activity: Activity, savedUri: Uri, fileName: String): AlertDialog {
         fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 
         val box = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(24), dp(24), dp(20))
-            setBackgroundColor(Color.parseColor("#181D2C"))
+            background = EditorUi.background(activity, EditorUi.surface, 18)
         }
 
-        val checkIcon = TextView(activity).apply {
-            text = "✓"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
+        val checkIcon = object : View(activity) {
+            private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = dp(2).toFloat()
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            override fun onDraw(canvas: Canvas) {
+                val tick = Path().apply {
+                    moveTo(width * 0.28f, height * 0.51f)
+                    lineTo(width * 0.44f, height * 0.66f)
+                    lineTo(width * 0.73f, height * 0.35f)
+                }
+                canvas.drawPath(tick, tickPaint)
+            }
+        }.apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#2979FF"))
+                setColor(EditorUi.primary)
             }
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply {
-                bottomMargin = dp(14)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
             }
         }
         box.addView(checkIcon)
 
         val title = TextView(activity).apply {
-            text = "갤러리에 저장 완료!"
+            text = "저장 완료"
+            gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = Typeface.DEFAULT_BOLD
@@ -284,26 +319,27 @@ object EditorExportDialogs {
         box.addView(title)
 
         val sub = TextView(activity).apply {
-            text = "Movies/QuickVideo/$fileName"
-            setTextColor(Color.parseColor("#9DA8C0"))
+            text = "갤러리 › QuickVideo 앨범\n$fileName"
+            gravity = Gravity.CENTER
+            setTextColor(EditorUi.secondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(0, dp(6), 0, dp(20))
         }
         box.addView(sub)
 
         box.addView(TextView(activity).apply {
-            text = "저장한 영상 보기 ›"
-            setTextColor(Color.parseColor("#8FD8FF"))
+            text = "영상 보기"
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
             minHeight = dp(44)
             setPadding(dp(16), dp(6), dp(16), dp(6))
             background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
+                cornerRadius = dp(EditorUi.BUTTON_RADIUS_DP).toFloat()
                 setStroke(dp(1), Color.parseColor("#566775"))
             }
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -320,10 +356,11 @@ object EditorExportDialogs {
                     Toast.makeText(activity, "갤러리의 QuickVideo 앨범에서 저장한 영상을 확인해 주세요.", Toast.LENGTH_LONG).show()
                 }
             }
+            EditorUi.button(this, activity, primary = true)
         })
 
         val dialog = AlertDialog.Builder(activity)
-            .setView(box)
+            .setView(ScrollView(activity).apply { addView(box) })
             .create()
 
         val btnRow = LinearLayout(activity).apply {
@@ -337,8 +374,8 @@ object EditorExportDialogs {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setPadding(dp(18), dp(10), dp(18), dp(10))
             background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#283046"))
+                cornerRadius = dp(EditorUi.BUTTON_RADIUS_DP).toFloat()
+                setColor(EditorUi.raised)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -354,24 +391,29 @@ object EditorExportDialogs {
                 }
                 activity.startActivity(Intent.createChooser(shareIntent, "동영상 공유"))
             }
+            EditorUi.button(this, activity)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
         btnRow.addView(shareBtn)
 
         val doneBtn = TextView(activity).apply {
-            text = "확인"
+            text = "닫기"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Typeface.DEFAULT
             setPadding(dp(24), dp(10), dp(24), dp(10))
             background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#2979FF"))
+                cornerRadius = dp(EditorUi.BUTTON_RADIUS_DP).toFloat()
+                setColor(EditorUi.primary)
             }
             setOnClickListener { dialog.dismiss() }
+            EditorUi.button(this, activity)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         btnRow.addView(doneBtn)
         box.addView(btnRow)
 
-        dialog.show()
+        EditorUi.show(dialog, activity)
+        return dialog
     }
 }

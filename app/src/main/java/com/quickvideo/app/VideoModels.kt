@@ -17,6 +17,9 @@ data class VideoClip(
     val rotationDegrees: Float = 0f,
     val scaleFactor: Float = 1.0f,
     val isMirrored: Boolean = false,
+    // Fraction of the output canvas; positive values move right/down.
+    val positionX: Float = 0f,
+    val positionY: Float = 0f,
     val width: Int = 1080,
     val height: Int = 1920
 ) {
@@ -26,17 +29,17 @@ data class VideoClip(
     val timelineDurationMs: Long
         get() = (trimmedSourceDurationMs / speed.coerceIn(0.25f, 2.0f)).roundToLong().coerceAtLeast(100L)
 
-    val effectiveWidth: Int
+    val isQuarterTurn: Boolean
         get() {
             val norm = ((rotationDegrees.roundToLong().toInt() % 360) + 360) % 360
-            return if (norm in 45..135 || norm in 225..315) height else width
+            return norm in 85..95 || norm in 265..275
         }
 
+    val effectiveWidth: Int
+        get() = if (isQuarterTurn) height else width
+
     val effectiveHeight: Int
-        get() {
-            val norm = ((rotationDegrees.roundToLong().toInt() % 360) + 360) % 360
-            return if (norm in 45..135 || norm in 225..315) width else height
-        }
+        get() = if (isQuarterTurn) width else height
 
     val isPortrait: Boolean
         get() = effectiveHeight >= effectiveWidth
@@ -150,15 +153,29 @@ object TimelineOperations {
      * If the current clip's start was trimmed (trimStartMs > 0), restores trimStartMs back to 0L.
      * Moves playhead to the start of the current clip (or 0L if already at clip start).
      */
-    fun trimToVeryStart(clips: List<VideoClip>, timelineMs: Long): Triple<List<VideoClip>, Long, Boolean>? {
-        val placement = findPlacementAt(clips, timelineMs) ?: return null
+    /**
+     * VLLO "처음부터 (From Very Start)":
+     * If the target clip's start was trimmed (trimStartMs > 0), restores trimStartMs back to 0L
+     * and moves the playhead to the restored clip's start (00:00) so the restored front is immediately visible and playable.
+     * If already at 0L, moves playhead to the start of the current clip (or 0L).
+     */
+    fun trimToVeryStart(
+        clips: List<VideoClip>,
+        timelineMs: Long,
+        preferredIndex: Int = -1
+    ): Triple<List<VideoClip>, Long, Boolean>? {
+        val allPlacements = placements(clips)
+        val placement = allPlacements.getOrNull(preferredIndex)
+            ?: findPlacementAt(clips, timelineMs)
+            ?: return null
         val clip = placement.clip
         return if (clip.trimStartMs > 0L) {
             val updatedClip = clip.copy(trimStartMs = 0L)
             val mutable = clips.toMutableList()
             mutable[placement.index] = updatedClip
             val newPlacements = placements(mutable)
-            Triple(mutable, newPlacements[placement.index].timelineStartMs, true)
+            val newPlacement = newPlacements[placement.index]
+            Triple(mutable, newPlacement.timelineStartMs, true)
         } else {
             val targetMs = if (timelineMs > placement.timelineStartMs + 50L) {
                 placement.timelineStartMs
@@ -171,20 +188,32 @@ object TimelineOperations {
 
     /**
      * VLLO "끝까지 (To Very End)":
-     * If the current clip's end was trimmed (trimEndMs < sourceDurationMs), restores trimEndMs back to sourceDurationMs.
-     * Moves playhead to the end of the current clip (or total timeline end).
+     * If the target clip's end was trimmed (trimEndMs < sourceDurationMs), restores trimEndMs back to sourceDurationMs
+     * while keeping the playhead at the previous trimEndMs seam so the user can immediately tap "여기부터" for the next segment.
+     * If already at sourceDurationMs, moves playhead to the end of the current clip (or total timeline end).
      */
-    fun trimToVeryEnd(clips: List<VideoClip>, timelineMs: Long): Triple<List<VideoClip>, Long, Boolean>? {
-        val placement = findPlacementAt(clips, timelineMs) ?: return null
+    fun trimToVeryEnd(
+        clips: List<VideoClip>,
+        timelineMs: Long,
+        preferredIndex: Int = -1
+    ): Triple<List<VideoClip>, Long, Boolean>? {
+        val allPlacements = placements(clips)
+        val placement = allPlacements.getOrNull(preferredIndex)
+            ?: findPlacementAt(clips, timelineMs)
+            ?: return null
         val clip = placement.clip
         return if (clip.trimEndMs < clip.sourceDurationMs) {
+            val previousTrimEndMs = clip.trimEndMs
             val updatedClip = clip.copy(trimEndMs = clip.sourceDurationMs)
             val mutable = clips.toMutableList()
             mutable[placement.index] = updatedClip
             val newPlacements = placements(mutable)
-            Triple(mutable, newPlacements[placement.index].timelineEndMs, true)
+            val newPlacement = newPlacements[placement.index]
+            val seamOffsetTimelineMs = ((previousTrimEndMs - updatedClip.trimStartMs) / updatedClip.speed.coerceIn(0.25f, 2.0f)).roundToLong()
+            val seamTimelineMs = (newPlacement.timelineStartMs + seamOffsetTimelineMs)
+                .coerceIn(newPlacement.timelineStartMs, newPlacement.timelineEndMs)
+            Triple(mutable, seamTimelineMs, true)
         } else {
-            val allPlacements = placements(clips)
             val targetMs = if (timelineMs < placement.timelineEndMs - 50L) {
                 placement.timelineEndMs
             } else {
@@ -318,7 +347,9 @@ object TimelineOperations {
         index: Int,
         rotationDegrees: Float = clips.getOrNull(index)?.rotationDegrees ?: 0f,
         scaleFactor: Float = clips.getOrNull(index)?.scaleFactor ?: 1.0f,
-        isMirrored: Boolean = clips.getOrNull(index)?.isMirrored ?: false
+        isMirrored: Boolean = clips.getOrNull(index)?.isMirrored ?: false,
+        positionX: Float = clips.getOrNull(index)?.positionX ?: 0f,
+        positionY: Float = clips.getOrNull(index)?.positionY ?: 0f
     ): List<VideoClip> {
         if (index !in clips.indices) return clips
         var normRot = rotationDegrees % 360f
@@ -329,7 +360,9 @@ object TimelineOperations {
         mutable[index] = mutable[index].copy(
             rotationDegrees = normRot,
             scaleFactor = clampedScale,
-            isMirrored = isMirrored
+            isMirrored = isMirrored,
+            positionX = positionX.coerceIn(-1f, 1f),
+            positionY = positionY.coerceIn(-1f, 1f)
         )
         return mutable
     }
@@ -360,7 +393,9 @@ object TimelineOperations {
         mutable[index] = mutable[index].copy(
             rotationDegrees = 0f,
             scaleFactor = 1.0f,
-            isMirrored = false
+            isMirrored = false,
+            positionX = 0f,
+            positionY = 0f
         )
         return mutable
     }

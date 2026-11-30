@@ -1,0 +1,7 @@
+INSTRUMENTATION_RESULT: cleanup=PASS: cancel removes temporary output; failed copy removes new MediaStore URI; fixture SHA-256 unchanged
+INSTRUMENTATION_RESULT: completion=PASS: actual successful-export dialog rendered
+INSTRUMENTATION_RESULT: export=PASS: 540x960, 1.6x zoom, -15% upward pan; (content://media/external_primary/video/media/80, QuickVideo_20261122_142626.mp4)
+INSTRUMENTATION_RESULT: exportFrameMeanRgbError=1.2228358477011494
+INSTRUMENTATION_RESULT: gestures=PASS: pan, single undo boundary, corner rotation, pinch transition, double-tap reset
+INSTRUMENTATION_RESULT: selectionUndo=PASS: split, explicitly select first clip, delete first, undo restores IDs/position/selection/time
+INSTRUMENTATION_CODE: -1

@@ -98,7 +98,8 @@ class EditorActivity : AppCompatActivity() {
     private var isTransformModeActive: Boolean = false
 
     private var clips: List<VideoClip> = emptyList()
-    private val undoStack = ArrayDeque<List<VideoClip>>()
+    private data class EditSnapshot(val clips: List<VideoClip>, val selectedId: String?, val playheadMs: Long)
+    private val undoStack = ArrayDeque<EditSnapshot>()
     private var selectedClipIndex: Int = 0
     private var aspectRatioOption: AspectRatioOption = AspectRatioOption.AUTO
 
@@ -147,7 +148,11 @@ class EditorActivity : AppCompatActivity() {
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                     val idx = currentMediaItemIndex
                     if (idx in clips.indices) {
-                        selectedClipIndex = idx
+                        // Paused playlist rebuilds must not overwrite an explicit selection/Undo.
+                        if (playWhenReady) {
+                            selectedClipIndex = idx
+                            if (::timelineView.isInitialized) timelineView.selectClip(idx)
+                        }
                         applyClipSpeedToPlayer(idx)
                         updateClipInfoUi()
                         syncTransformPanelToSelectedClip()
@@ -280,7 +285,7 @@ class EditorActivity : AppCompatActivity() {
             )
             background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#009CE9"))
+                setColor(EditorUi.primary)
             }
             setOnClickListener { showExportDialog() }
         }
@@ -300,7 +305,7 @@ class EditorActivity : AppCompatActivity() {
 
         aspectContainer = AspectRatioFrameLayout(this).apply {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            clipChildren = false
+            clipChildren = true
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -328,17 +333,20 @@ class EditorActivity : AppCompatActivity() {
             )
             onGestureStart = {
                 pushUndoSnapshot()
-                player.pause()
+                ensureSelectedClipForTransform()
             }
-            onTransformChanged = { newRotation, newScale ->
+            onTransformChanged = { newRotation, newScale, newX, newY ->
                 if (selectedClipIndex in clips.indices) {
+                    ensureSelectedClipForTransform()
                     val cur = clips[selectedClipIndex]
                     clips = TimelineOperations.updateClipTransform(
                         clips,
                         selectedClipIndex,
                         rotationDegrees = newRotation,
                         scaleFactor = newScale,
-                        isMirrored = cur.isMirrored
+                        isMirrored = cur.isMirrored,
+                        positionX = newX,
+                        positionY = newY
                     )
                     applyClipTransformToPreview(clips[selectedClipIndex])
                     updateClipInfoUi()
@@ -349,20 +357,24 @@ class EditorActivity : AppCompatActivity() {
             onDoubleTapReset = {
                 if (selectedClipIndex in clips.indices) {
                     pushUndoSnapshot()
+                    ensureSelectedClipForTransform()
                     clips = TimelineOperations.resetClipTransform(clips, selectedClipIndex)
                     applyClipTransformToPreview(clips[selectedClipIndex])
                     updateClipInfoUi()
                     syncTransformPanelToSelectedClip()
                     timelineView.setTimelineData(clips, selectedClipIndex, timelineView.getPlayheadPosition())
-                    Toast.makeText(this@EditorActivity, "각도와 크기를 0° / 100%로 초기화했습니다.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@EditorActivity, "위치·각도·크기를 초기화했습니다.", Toast.LENGTH_SHORT).show()
                 }
             }
         }
         previewStage.addView(transformOverlayView)
+        aspectContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            clips.getOrNull(player.currentMediaItemIndex)?.let { applyClipTransformToPreview(it) }
+        }
 
         clipInfoBadge = TextView(this).apply {
             text = "클립 1/1 · 1.0x"
-            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             includeFontPadding = false
@@ -434,7 +446,7 @@ class EditorActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#009CE9"))
+                setColor(EditorUi.primary)
             }
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
                 setMargins(dp(3), 0, dp(3), 0)
@@ -451,7 +463,7 @@ class EditorActivity : AppCompatActivity() {
 
         val addClipBtn = TextView(this).apply {
             text = "+ 추가"
-            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             includeFontPadding = false
@@ -503,16 +515,16 @@ class EditorActivity : AppCompatActivity() {
                     updateTimeLabel(timelineMs, TimelineOperations.totalDurationMs(clips))
                 }
 
-                override fun onScrubEnd(timelineMs: Long) {
+                override fun onScrubEnd(timelineMs: Long, seek: Boolean) {
                     isScrubbing = false
                     player.setSeekParameters(SeekParameters.EXACT)
-                    seekPlayerToTimelineMs(timelineMs)
+                    if (seek) seekPlayerToTimelineMs(timelineMs)
                     updateTimeLabel(timelineMs, TimelineOperations.totalDurationMs(clips))
                 }
 
                 override fun onClipSelected(index: Int) {
                     this@EditorActivity.selectedClipIndex = index
-                    applyClipSpeedToPlayer(index)
+                    // Selection alone must not put another clip's transform on the visible frame.
                     updateClipInfoUi()
                     syncSpeedPanelToSelectedClip()
                     syncTransformPanelToSelectedClip()
@@ -581,7 +593,7 @@ class EditorActivity : AppCompatActivity() {
         transformPanel = buildTransformControlPanel()
         root.addView(transformPanel)
 
-        // 7. VLLO Bottom Clip Tool Bar (5 spacious buttons): [배속] [회전/크기] [좌우반전] [음소거] [삭제]
+        // Bottom clip tools: delete stays first for repeated split-and-delete editing.
         val actionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -594,7 +606,11 @@ class EditorActivity : AppCompatActivity() {
         }
         speedActionIcon = speedBtnTriple.second
         speedActionLabel = speedBtnTriple.third
-        actionBar.addView(speedBtnTriple.first)
+        actionBar.addView(
+            createVlloActionButton(EditorToolIconView.IconType.DELETE, "삭제") {
+                performDeleteSelectedClip()
+            }.first
+        )
 
         val transformBtnTriple = createVlloActionButton(EditorToolIconView.IconType.ROTATE, "회전/크기") {
             toggleTransformPanel()
@@ -617,11 +633,7 @@ class EditorActivity : AppCompatActivity() {
         muteActionLabel = muteBtnTriple.third
         actionBar.addView(muteBtnTriple.first)
 
-        actionBar.addView(
-            createVlloActionButton(EditorToolIconView.IconType.DELETE, "삭제") {
-                performDeleteSelectedClip()
-            }.first
-        )
+        actionBar.addView(speedBtnTriple.first)
 
         root.addView(actionBar)
 
@@ -650,15 +662,15 @@ class EditorActivity : AppCompatActivity() {
             )
             speedPanel.setPadding(
                 dp(16) + sysBars.left,
-                dp(10),
+                dp(8),
                 dp(16) + sysBars.right,
-                dp(10)
+                dp(8)
             )
             transformPanel.setPadding(
                 dp(16) + sysBars.left,
-                dp(10),
+                dp(8),
                 dp(16) + sysBars.right,
-                dp(10)
+                dp(8)
             )
             actionBar.setPadding(
                 dp(6) + sysBars.left,
@@ -675,8 +687,8 @@ class EditorActivity : AppCompatActivity() {
     private fun buildSpeedControlPanel(): LinearLayout {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            setBackgroundColor(Color.parseColor("#1D2334"))
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setBackgroundColor(EditorUi.surface)
             visibility = View.GONE
         }
 
@@ -695,7 +707,7 @@ class EditorActivity : AppCompatActivity() {
 
         speedValueText = TextView(this).apply {
             text = "1.0x"
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.DEFAULT_BOLD
         }
@@ -703,7 +715,7 @@ class EditorActivity : AppCompatActivity() {
 
         val closeSpeedBtn = TextView(this).apply {
             text = "완료"
-            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(14), dp(4), dp(4), dp(4))
@@ -782,8 +794,8 @@ class EditorActivity : AppCompatActivity() {
     private fun buildTransformControlPanel(): LinearLayout {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            setBackgroundColor(Color.parseColor("#1D2334"))
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setBackgroundColor(EditorUi.surface)
             visibility = View.GONE
         }
 
@@ -793,11 +805,12 @@ class EditorActivity : AppCompatActivity() {
         }
 
         val hintText = TextView(this).apply {
-            text = "손가락 드래그로 회전·크기 조절"
-            setTextColor(Color.parseColor("#93C5FD"))
+            text = "드래그로 이동\n핀치·회전"
+            contentDescription = "한 손가락 드래그로 위치 이동. 두 손가락으로 확대와 회전."
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
-            maxLines = 1
+            maxLines = 2
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         headerRow.addView(hintText)
@@ -812,7 +825,7 @@ class EditorActivity : AppCompatActivity() {
             setPadding(dp(10), dp(5), dp(10), dp(5))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#2979FF"))
+                setColor(EditorUi.primary)
             }
             setOnClickListener {
                 performRotate90()
@@ -830,6 +843,7 @@ class EditorActivity : AppCompatActivity() {
             setOnClickListener {
                 if (selectedClipIndex in clips.indices) {
                     pushUndoSnapshot()
+                    ensureSelectedClipForTransform()
                     clips = TimelineOperations.resetClipTransform(clips, selectedClipIndex)
                     applyClipTransformToPreview(clips[selectedClipIndex])
                     updateClipInfoUi()
@@ -842,7 +856,7 @@ class EditorActivity : AppCompatActivity() {
 
         val closeBtn = TextView(this).apply {
             text = "완료"
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(8), dp(4), dp(4), dp(4))
@@ -897,7 +911,7 @@ class EditorActivity : AppCompatActivity() {
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
                     pushUndoSnapshot()
-                    player.pause()
+                    ensureSelectedClipForTransform()
                 }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -907,7 +921,7 @@ class EditorActivity : AppCompatActivity() {
 
         rotationValueText = TextView(this).apply {
             text = "0°"
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.END
@@ -960,7 +974,7 @@ class EditorActivity : AppCompatActivity() {
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
                     pushUndoSnapshot()
-                    player.pause()
+                    ensureSelectedClipForTransform()
                 }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -970,7 +984,7 @@ class EditorActivity : AppCompatActivity() {
 
         scaleValueText = TextView(this).apply {
             text = "100%"
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.END
@@ -1001,6 +1015,7 @@ class EditorActivity : AppCompatActivity() {
     ): Triple<LinearLayout, EditorToolIconView, TextView> {
         val iconView = EditorToolIconView(this, iconType).apply {
             layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+            setHighlighted(iconType == EditorToolIconView.IconType.SPLIT)
         }
         val labelView = TextView(this).apply {
             text = label
@@ -1020,6 +1035,7 @@ class EditorActivity : AppCompatActivity() {
             addView(iconView)
             addView(labelView)
             setOnClickListener { onClick() }
+            contentDescription = label
         }
         return Triple(container, iconView, labelView)
     }
@@ -1060,7 +1076,7 @@ class EditorActivity : AppCompatActivity() {
     private fun pushUndoSnapshot() {
         if (clips.isNotEmpty()) {
             if (undoStack.size >= 20) undoStack.removeFirst()
-            undoStack.addLast(clips.toList())
+            undoStack.addLast(EditSnapshot(clips.toList(), clips.getOrNull(selectedClipIndex)?.id, timelineView.getPlayheadPosition()))
             updateUndoButtonState()
         }
     }
@@ -1071,10 +1087,11 @@ class EditorActivity : AppCompatActivity() {
             return
         }
         player.pause()
-        clips = undoStack.removeLast()
-        selectedClipIndex = selectedClipIndex.coerceIn(0, clips.lastIndex)
+        val snapshot = undoStack.removeLast()
+        clips = snapshot.clips
+        selectedClipIndex = clips.indexOfFirst { it.id == snapshot.selectedId }.coerceAtLeast(0)
         updateUndoButtonState()
-        val clampedPlayhead = timelineView.getPlayheadPosition()
+        val clampedPlayhead = snapshot.playheadMs
             .coerceIn(0L, TimelineOperations.totalDurationMs(clips))
         rebuildPlayerPlaylist(targetTimelineMs = clampedPlayhead, autoPlay = false)
     }
@@ -1086,18 +1103,18 @@ class EditorActivity : AppCompatActivity() {
     }
 
     /**
-     * Cut Row Action 1: 첨부터 (Restore start trim to 00:00 or jump to start)
+     * Cut Row Action 1: 처음부터 (Restore start trim to 00:00 and move playhead to start, or jump to start)
      */
     private fun performTrimToVeryStart() {
         player.pause()
         val playhead = timelineView.getPlayheadPosition()
-        val result = TimelineOperations.trimToVeryStart(clips, playhead) ?: return
+        val result = TimelineOperations.trimToVeryStart(clips, playhead, selectedClipIndex) ?: return
         val (updatedClips, targetMs, modified) = result
         if (modified) {
             pushUndoSnapshot()
             clips = updatedClips
             rebuildPlayerPlaylist(targetTimelineMs = targetMs, autoPlay = false)
-            Toast.makeText(this, "클립 시작점을 맨 처음(첨부터)으로 복원했습니다.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "잘라낸 앞부분을 처음부터 다시 붙였습니다.", Toast.LENGTH_SHORT).show()
         } else {
             timelineView.setPlayheadPosition(targetMs)
             seekPlayerToTimelineMs(targetMs)
@@ -1159,18 +1176,18 @@ class EditorActivity : AppCompatActivity() {
     }
 
     /**
-     * Cut Row Action 5: 끝까지 (Restore end trim to full duration or jump to end)
+     * Cut Row Action 5: 끝까지 (Restore end trim to full duration keeping playhead at seam, or jump to end)
      */
     private fun performTrimToVeryEnd() {
         player.pause()
         val playhead = timelineView.getPlayheadPosition()
-        val result = TimelineOperations.trimToVeryEnd(clips, playhead) ?: return
+        val result = TimelineOperations.trimToVeryEnd(clips, playhead, selectedClipIndex) ?: return
         val (updatedClips, targetMs, modified) = result
         if (modified) {
             pushUndoSnapshot()
             clips = updatedClips
             rebuildPlayerPlaylist(targetTimelineMs = targetMs, autoPlay = false)
-            Toast.makeText(this, "클립 끝점을 원래 끝(끝까지)으로 복원했습니다.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "잘라낸 뒷부분을 끝까지 다시 붙였습니다.", Toast.LENGTH_SHORT).show()
         } else {
             timelineView.setPlayheadPosition(targetMs)
             seekPlayerToTimelineMs(targetMs)
@@ -1202,13 +1219,14 @@ class EditorActivity : AppCompatActivity() {
     private fun setTransformMode(active: Boolean) {
         isTransformModeActive = active
         if (active) {
+            ensureSelectedClipForTransform()
             speedPanel.visibility = View.GONE
             syncTransformPanelToSelectedClip()
             transformPanel.visibility = View.VISIBLE
         } else {
             transformPanel.visibility = View.GONE
         }
-        val clip = clips.getOrNull(selectedClipIndex)
+        val clip = clips.getOrNull(player.currentMediaItemIndex)
         if (clip != null) {
             applyClipTransformToPreview(clip)
         }
@@ -1227,7 +1245,7 @@ class EditorActivity : AppCompatActivity() {
             btn.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             btn.background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
-                setColor(if (active) Color.parseColor("#2979FF") else Color.parseColor("#283046"))
+                setColor(if (active) EditorUi.primary else Color.parseColor("#283046"))
             }
         }
     }
@@ -1265,6 +1283,7 @@ class EditorActivity : AppCompatActivity() {
     private fun performToggleMirror() {
         if (selectedClipIndex !in clips.indices) return
         pushUndoSnapshot()
+        ensureSelectedClipForTransform()
         clips = TimelineOperations.toggleClipMirror(clips, selectedClipIndex)
         val clip = clips[selectedClipIndex]
         applyClipTransformToPreview(clip)
@@ -1301,6 +1320,7 @@ class EditorActivity : AppCompatActivity() {
     private fun performRotate90() {
         if (selectedClipIndex !in clips.indices) return
         pushUndoSnapshot()
+        ensureSelectedClipForTransform()
         clips = TimelineOperations.rotateClip90(clips, selectedClipIndex)
         val clip = clips[selectedClipIndex]
         applyClipTransformToPreview(clip)
@@ -1318,6 +1338,7 @@ class EditorActivity : AppCompatActivity() {
             return
         }
         player.pause()
+        selectedClipIndex = timelineView.selectedClipIndex
         pushUndoSnapshot()
         val mutable = clips.toMutableList()
         mutable.removeAt(selectedClipIndex)
@@ -1357,7 +1378,7 @@ class EditorActivity : AppCompatActivity() {
 
     @OptIn(UnstableApi::class)
     private fun updateAspectContainerRatio() {
-        val activeClip = clips.getOrNull(selectedClipIndex) ?: clips.firstOrNull()
+        val activeClip = clips.firstOrNull()
         val ratio = aspectRatioOption.ratio ?: run {
             if (activeClip != null && activeClip.height > 0) {
                 activeClip.width.toFloat() / activeClip.height.toFloat()
@@ -1369,14 +1390,21 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun applyClipTransformToPreview(clip: VideoClip) {
+        updateAspectContainerRatio()
         val mirrorSign = if (clip.isMirrored) -1f else 1f
         playerView.scaleX = mirrorSign * clip.scaleFactor
         playerView.scaleY = clip.scaleFactor
         playerView.rotation = clip.rotationDegrees
+        playerView.translationX = clip.positionX * aspectContainer.width
+        playerView.translationY = clip.positionY * aspectContainer.height
+        transformOverlayView.setOutputFrame(aspectContainer.left.toFloat(), aspectContainer.top.toFloat(),
+            aspectContainer.width.toFloat(), aspectContainer.height.toFloat())
         transformOverlayView.updateTransformState(
             rotationDegrees = clip.rotationDegrees,
             scaleFactor = clip.scaleFactor,
-            showGuideBox = isTransformModeActive
+            showGuideBox = isTransformModeActive,
+            positionX = clip.positionX,
+            positionY = clip.positionY
         )
     }
 
@@ -1425,6 +1453,7 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun applyClipSpeedToPlayer(clipIndex: Int) {
+        if (clipIndex != player.currentMediaItemIndex) return
         val clip = clips.getOrNull(clipIndex) ?: return
         if (abs(player.playbackParameters.speed - clip.speed) > 0.01f) {
             player.playbackParameters = PlaybackParameters(clip.speed, 1.0f)
@@ -1434,6 +1463,19 @@ class EditorActivity : AppCompatActivity() {
             player.volume = targetVolume
         }
         applyClipTransformToPreview(clip)
+    }
+
+    /** Selection/delete retain the playhead; starting a transform reveals its actual clip. */
+    private fun ensureSelectedClipForTransform() {
+        if (selectedClipIndex !in clips.indices) return
+        player.pause()
+        if (player.currentMediaItemIndex != selectedClipIndex) {
+            val target = TimelineOperations.placements(clips)[selectedClipIndex].timelineStartMs
+            player.seekTo(selectedClipIndex, 0L)
+            timelineView.setPlayheadPosition(target)
+            updateTimeLabel(target, TimelineOperations.totalDurationMs(clips))
+        }
+        applyClipSpeedToPlayer(selectedClipIndex)
     }
 
     private fun syncPlayheadFromPlayer() {
@@ -1454,6 +1496,7 @@ class EditorActivity : AppCompatActivity() {
         if (player.isPlaying) {
             player.pause()
         } else {
+            timelineView.followPlayhead()
             val total = TimelineOperations.totalDurationMs(clips)
             if (timelineView.getPlayheadPosition() >= total - 50L) {
                 timelineView.setPlayheadPosition(0L)
@@ -1487,6 +1530,7 @@ class EditorActivity : AppCompatActivity() {
             if (abs(clip.scaleFactor - 1.0f) > 0.02f) append(" · ${(clip.scaleFactor * 100).roundToInt()}%")
             if (clip.isMirrored) append(" · 좌우반전")
             if (clip.isMuted) append(" · 음소거")
+            if (abs(clip.positionX) > 0.005f || abs(clip.positionY) > 0.005f) append(" · 위치 조정")
         }
         clipInfoBadge.text = extra
 
@@ -1495,28 +1539,29 @@ class EditorActivity : AppCompatActivity() {
             speedActionIcon.setHighlighted(speedActive)
             speedActionLabel.text = if (speedActive) speedText else "배속"
             speedActionLabel.setTextColor(
-                if (speedActive) Color.parseColor("#38BDF8") else Color.parseColor("#D8E0F2")
+                if (speedActive) EditorUi.accent else Color.parseColor("#D8E0F2")
             )
         }
         if (::transformActionIcon.isInitialized) {
-            val transformed = isTransformModeActive || abs(clip.rotationDegrees) > 0.5f || abs(clip.scaleFactor - 1.0f) > 0.02f
+            val moved = abs(clip.positionX) > 0.005f || abs(clip.positionY) > 0.005f
+            val transformed = isTransformModeActive || moved || abs(clip.rotationDegrees) > 0.5f || abs(clip.scaleFactor - 1.0f) > 0.02f
             transformActionIcon.setHighlighted(transformed)
             transformActionLabel.text = if (abs(clip.rotationDegrees) > 0.5f) {
                 "${clip.rotationDegrees.roundToInt()}°·${(clip.scaleFactor * 100).roundToInt()}%"
             } else if (abs(clip.scaleFactor - 1.0f) > 0.02f) {
                 "크기 ${(clip.scaleFactor * 100).roundToInt()}%"
             } else {
-                "회전/크기"
+                if (moved) "위치 조정" else "회전/크기"
             }
             transformActionLabel.setTextColor(
-                if (transformed) Color.parseColor("#38BDF8") else Color.parseColor("#D8E0F2")
+                if (transformed) EditorUi.accent else Color.parseColor("#D8E0F2")
             )
         }
         if (::mirrorActionIcon.isInitialized) {
             mirrorActionIcon.setHighlighted(clip.isMirrored)
             mirrorActionLabel.text = if (clip.isMirrored) "반전됨" else "좌우반전"
             mirrorActionLabel.setTextColor(
-                if (clip.isMirrored) Color.parseColor("#38BDF8") else Color.parseColor("#D8E0F2")
+                if (clip.isMirrored) EditorUi.accent else Color.parseColor("#D8E0F2")
             )
         }
         if (::muteActionIcon.isInitialized) {
@@ -1528,7 +1573,7 @@ class EditorActivity : AppCompatActivity() {
             muteActionIcon.setHighlighted(clip.isMuted)
             muteActionLabel.text = if (clip.isMuted) "음소거됨" else "음소거"
             muteActionLabel.setTextColor(
-                if (clip.isMuted) Color.parseColor("#38BDF8") else Color.parseColor("#D8E0F2")
+                if (clip.isMuted) EditorUi.accent else Color.parseColor("#D8E0F2")
             )
         }
     }

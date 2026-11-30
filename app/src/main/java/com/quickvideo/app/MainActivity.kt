@@ -107,7 +107,7 @@ class MainActivity : AppCompatActivity() {
         val brandDot = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#38BDF8"))
+                setColor(EditorUi.accent)
             }
             layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply {
                 rightMargin = dp(8)
@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity() {
 
         val pickerBtn = TextView(this).apply {
             text = "+ 파일 선택"
-            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
             includeFontPadding = false
@@ -181,7 +181,7 @@ class MainActivity : AppCompatActivity() {
             }
             movementMethod = LinkMovementMethod.getInstance()
             setTextColor(Color.parseColor("#9BA7C0"))
-            setLinkTextColor(Color.parseColor("#7DD3FC"))
+            setLinkTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             includeFontPadding = false
             setPadding(dp(16), dp(9), dp(16), dp(9))
@@ -256,7 +256,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(22), dp(12), dp(22), dp(12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(22).toFloat()
-                setColor(Color.parseColor("#2979FF"))
+                setColor(EditorUi.primary)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -319,7 +319,7 @@ class MainActivity : AppCompatActivity() {
 
         selectedSummaryText = TextView(this).apply {
             text = "1개 선택됨"
-            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.DEFAULT_BOLD
             includeFontPadding = false
@@ -360,7 +360,7 @@ class MainActivity : AppCompatActivity() {
             )
             background = GradientDrawable().apply {
                 cornerRadius = dp(21).toFloat()
-                setColor(Color.parseColor("#2979FF"))
+                setColor(EditorUi.primary)
             }
             setOnClickListener {
                 if (selectedVideos.isNotEmpty()) {
@@ -530,7 +530,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#2979FF"))
+                    setColor(EditorUi.primary)
                 }
                 layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.START).apply {
                     setMargins(dp(3), dp(3), 0, 0)
@@ -700,14 +700,14 @@ private class DateGroupedVideoAdapter(
 
                 if (order != null) {
                     vh.dimOverlay.background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#402979FF"))
-                        setStroke(dp(3), Color.parseColor("#38BDF8"))
+                        setColor((EditorUi.primary and 0x00FFFFFF) or 0x40000000)
+                        setStroke(dp(3), EditorUi.accent)
                     }
                     vh.orderBadge.text = order.toString()
                     vh.orderBadge.setTextColor(Color.WHITE)
                     vh.orderBadge.background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor("#2979FF"))
+                        setColor(EditorUi.primary)
                     }
                 } else {
                     vh.dimOverlay.background = null

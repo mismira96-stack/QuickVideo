@@ -128,14 +128,32 @@ class TimelineOperationsTest {
         assertEquals(1.0f, reset[0].scaleFactor, 0.01f)
         assertEquals(false, reset[0].isMirrored)
 
-        // Trim restore to very start (첨부터) and very end (끝까지)
+        // Trim restore to very start (처음부터 moves playhead to 0L start) and very end (끝까지 keeps playhead at seam)
         val trimmed = listOf(sampleClip(10_000L, trimStartMs = 2_000L, trimEndMs = 7_000L))
-        val restoredStart = TimelineOperations.trimToVeryStart(trimmed, 0)
+        val restoredStart = TimelineOperations.trimToVeryStart(trimmed, 0L)
         assertNotNull(restoredStart)
         assertEquals(0L, restoredStart!!.first[0].trimStartMs)
-        val restoredEnd = TimelineOperations.trimToVeryEnd(restoredStart.first, 0)
+        assertEquals(0L, restoredStart.second) // playhead moves to the restored 00:00 start
+        val restoredEnd = TimelineOperations.trimToVeryEnd(restoredStart.first, restoredStart.second)
         assertNotNull(restoredEnd)
         assertEquals(10_000L, restoredEnd!!.first[0].trimEndMs)
+        assertEquals(7_000L, restoredEnd.second) // playhead stays at the 7_000ms seam
+
+        // Sequential workflow: 여기까지 (at 4s) -> (export) -> 끝까지 (re-attach 4s..10s, playhead at 4s) -> 여기부터 (cut 0s..4s)
+        val fullClip = listOf(sampleClip(10_000L))
+        val (firstCut, playheadAfterToHere) = TimelineOperations.trimToHere(fullClip, 4_000L)!!
+        assertEquals(4_000L, firstCut[0].trimEndMs)
+        assertEquals(4_000L, playheadAfterToHere)
+
+        val (reattached, playheadAfterToVeryEnd, modified) = TimelineOperations.trimToVeryEnd(firstCut, playheadAfterToHere)!!
+        assertTrue(modified)
+        assertEquals(10_000L, reattached[0].trimEndMs)
+        assertEquals(4_000L, playheadAfterToVeryEnd)
+
+        val (nextSegment, playheadAfterFromHere) = TimelineOperations.trimFromHere(reattached, playheadAfterToVeryEnd)!!
+        assertEquals(4_000L, nextSegment[0].trimStartMs)
+        assertEquals(10_000L, nextSegment[0].trimEndMs)
+        assertEquals(0L, playheadAfterFromHere)
 
         // Portrait 1080x1920 export at 1080p preserves 1080x1920
         val (portW, portH) = VideoExporter.computeOutputDimensions(
@@ -146,11 +164,20 @@ class TimelineOperationsTest {
         assertEquals(1080, portW)
         assertEquals(1920, portH)
 
-        // Rotated 90° (now landscape 1920x1080) export at 1080p outputs 1920x1080
-        val (landW, landH) = VideoExporter.computeOutputDimensions(
+        // AUTO keeps the first source clip's canvas (1080x1920) even when rotated inside the canvas;
+        // explicit YOUTUBE_16_9 outputs 1920x1080.
+        val (autoRotW, autoRotH) = VideoExporter.computeOutputDimensions(
             rotated90[0],
             ExportResolution.FHD_1080P,
             AspectRatioOption.AUTO
+        )
+        assertEquals(1080, autoRotW)
+        assertEquals(1920, autoRotH)
+
+        val (landW, landH) = VideoExporter.computeOutputDimensions(
+            rotated90[0],
+            ExportResolution.FHD_1080P,
+            AspectRatioOption.YOUTUBE_16_9
         )
         assertEquals(1920, landW)
         assertEquals(1080, landH)

@@ -2,6 +2,7 @@ package com.quickvideo.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -18,7 +19,7 @@ import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
-import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -71,8 +72,9 @@ object VideoExporter {
         resolution: ExportResolution,
         aspectRatio: AspectRatioOption
     ): Pair<Int, Int> {
-        val baseW = (firstClip?.effectiveWidth ?: 1080).coerceAtLeast(16)
-        val baseH = (firstClip?.effectiveHeight ?: 1920).coerceAtLeast(16)
+        // AUTO is the first source canvas, independent of edits inside that canvas.
+        val baseW = (firstClip?.width ?: 1080).coerceAtLeast(16)
+        val baseH = (firstClip?.height ?: 1920).coerceAtLeast(16)
         val targetRatio = aspectRatio.ratio ?: (baseW.toFloat() / baseH.toFloat())
         val shortSide = resolution.shortSidePx ?: minOf(baseW, baseH)
 
@@ -135,21 +137,6 @@ object VideoExporter {
                 videoEffects.add(SpeedChangeEffect(clip.speed))
             }
 
-            val hasRotation = abs(clip.rotationDegrees) > 0.1f
-            val hasScale = abs(clip.scaleFactor - 1.0f) > 0.01f
-            if (hasRotation || hasScale || clip.isMirrored) {
-                val sx = (if (clip.isMirrored) -1f else 1f) * clip.scaleFactor
-                val sy = clip.scaleFactor
-                // ScaleAndRotateTransformation rotates counter-clockwise; convert clockwise degrees
-                val ccwDegrees = ((-clip.rotationDegrees % 360f) + 360f) % 360f
-                videoEffects.add(
-                    ScaleAndRotateTransformation.Builder()
-                        .setScale(sx, sy)
-                        .setRotationDegrees(ccwDegrees)
-                        .build()
-                )
-            }
-
             videoEffects.add(
                 Presentation.createForWidthAndHeight(
                     outWidth,
@@ -157,6 +144,13 @@ object VideoExporter {
                     Presentation.LAYOUT_SCALE_TO_FIT
                 )
             )
+            // Transform the fitted canvas without expanding/recentering the output bounds.
+            val matrix = Matrix().apply {
+                setValues(ClipTransformGeometry.matrixValues(clip, outWidth.toFloat() / outHeight))
+            }
+            videoEffects.add(object : MatrixTransformation {
+                override fun getMatrix(presentationTimeUs: Long): Matrix = matrix
+            })
 
             videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(fps.fps.toFloat()))
 
@@ -216,7 +210,13 @@ object VideoExporter {
             })
             .build()
 
-        transformer.start(composition, tempFile.absolutePath)
+        try {
+            transformer.start(composition, tempFile.absolutePath)
+        } catch (error: Exception) {
+            tempFile.delete()
+            mainHandler.post { callback.onError(error.localizedMessage ?: "저장을 시작할 수 없습니다.") }
+            return {}
+        }
         mainHandler.postDelayed(progressRunnable, 150L)
 
         return {
@@ -231,10 +231,11 @@ object VideoExporter {
     }
 
     private fun saveToMediaStore(context: Context, sourceFile: File): Pair<Uri, String>? {
+        val resolver = context.contentResolver
+        var pendingUri: Uri? = null
         return try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val displayName = "QuickVideo_$timestamp.mp4"
-            val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -251,7 +252,8 @@ object VideoExporter {
             }
 
             val itemUri = resolver.insert(collection, values) ?: return null
-            resolver.openOutputStream(itemUri)?.use { out ->
+            pendingUri = itemUri
+            (resolver.openOutputStream(itemUri) ?: error("Cannot open output stream")).use { out ->
                 sourceFile.inputStream().use { input ->
                     input.copyTo(out)
                 }
@@ -261,10 +263,11 @@ object VideoExporter {
                 val doneValues = ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 0)
                 }
-                resolver.update(itemUri, doneValues, null, null)
+                check(resolver.update(itemUri, doneValues, null, null) > 0)
             }
             itemUri to displayName
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
+            pendingUri?.let { uri -> runCatching { resolver.delete(uri, null, null) } }
             null
         }
     }

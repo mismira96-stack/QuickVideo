@@ -1,6 +1,6 @@
 # 퀵컷 개인정보처리방침
 
-퀵컷(QikCut, 기존 이름 퀵비디오, Android 패키지 com.photolab.quickvideo)은 PhotoPlace Lab이 제공하는 동영상 편집 앱입니다. 이 방침은 두 이름으로 표시되는 동일한 앱에 적용됩니다.
+퀵컷(QuickCut, 기존 이름 퀵비디오, Android 패키지 com.photolab.quickvideo)은 PhotoPlace Lab이 제공하는 동영상 편집 앱입니다. 이 방침은 두 이름으로 표시되는 동일한 앱에 적용됩니다.
 
 ## 기기에서 처리하는 정보
 

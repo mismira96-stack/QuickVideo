@@ -1,0 +1,11 @@
+INSTRUMENTATION_RESULT: cleanup=PASS: cancel removes temporary output; failed copy removes new MediaStore URI; fixture SHA-256 unchanged
+INSTRUMENTATION_RESULT: completion=PASS: actual successful-export dialog rendered
+INSTRUMENTATION_RESULT: export=PASS: 540x960, 1.6x zoom, -15% upward pan, rotation=0.0 mirror=false; (content://media/external_primary/video/media/398891, QuickVideo_20261123_215345.mp4)
+INSTRUMENTATION_RESULT: exportFrameMeanRgbError=2.977819683908046
+INSTRUMENTATION_RESULT: exportFrameMeanRgbError_30_mirror=3.084186422413793
+INSTRUMENTATION_RESULT: exportFrameMeanRgbError_90_rotate=2.658405172413793
+INSTRUMENTATION_RESULT: export_30_mirror=PASS: 540x960, 1.6x zoom, -15% upward pan, rotation=30.0 mirror=true; (content://media/external_primary/video/media/398893, QuickVideo_20261123_215346.mp4)
+INSTRUMENTATION_RESULT: export_90_rotate=PASS: 540x960, 1.6x zoom, -15% upward pan, rotation=90.0 mirror=false; (content://media/external_primary/video/media/398892, QuickVideo_20261123_215346.mp4)
+INSTRUMENTATION_RESULT: gestures=PASS: pan, single undo boundary, corner rotation, pinch transition, double-tap reset
+INSTRUMENTATION_RESULT: selectionUndo=PASS: split/delete/undo; off-playhead selection preserves visible transform; transform/mirror reveals selected clip
+INSTRUMENTATION_CODE: -1

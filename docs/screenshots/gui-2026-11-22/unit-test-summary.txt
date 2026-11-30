@@ -1,0 +1,2 @@
+<testsuite name="com.quickvideo.app.ClipTransformGeometryTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-22T14:31:15" hostname="MISMIRA" time="0.065">
+<testsuite name="com.quickvideo.app.TimelineOperationsTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-11-22T14:31:15" hostname="MISMIRA" time="0.015">

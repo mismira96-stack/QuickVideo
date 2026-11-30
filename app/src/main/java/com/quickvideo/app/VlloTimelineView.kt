@@ -27,7 +27,7 @@ class VlloTimelineView(context: Context) : View(context) {
     interface Listener {
         fun onScrubStart()
         fun onScrubTo(timelineMs: Long)
-        fun onScrubEnd(timelineMs: Long)
+        fun onScrubEnd(timelineMs: Long, seek: Boolean = true)
         fun onClipSelected(index: Int)
         fun onClipTrimChanged(index: Int, newTrimStartMs: Long, newTrimEndMs: Long, previewTimelineMs: Long, finished: Boolean)
     }
@@ -39,6 +39,10 @@ class VlloTimelineView(context: Context) : View(context) {
     var selectedClipIndex: Int = 0
         private set
     private var playheadMs: Long = 0L
+    private var viewportCenterMs: Long? = null
+
+    private val visibleCenterMs: Long
+        get() = viewportCenterMs ?: playheadMs
 
     private val density = resources.displayMetrics.density
     private val scaledDensity = resources.displayMetrics.scaledDensity
@@ -78,7 +82,7 @@ class VlloTimelineView(context: Context) : View(context) {
     private val selectedBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#F0F2F4")
         style = Paint.Style.STROKE
-        strokeWidth = 1.2f * density
+        strokeWidth = 2f * density
     }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#F0F2F4")
@@ -98,8 +102,13 @@ class VlloTimelineView(context: Context) : View(context) {
         typeface = Typeface.DEFAULT
     }
     private val playheadLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#009CE9")
+        color = EditorUi.accent
         strokeWidth = 1.25f * density
+    }
+    private val viewportReferencePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#668C969F")
+        strokeWidth = density
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(3f * density, 3f * density), 0f)
     }
 
     private val clipStripBitmaps = HashMap<String, List<Bitmap>>()
@@ -147,6 +156,7 @@ class VlloTimelineView(context: Context) : View(context) {
                 .coerceIn(16f * density, defaultPxPerSecond)
         }
         playheadMs = currentPlayheadMs.coerceIn(0L, total)
+        viewportCenterMs = null
 
         if (oldIds != newClips.map { it.id }) {
             ensureClipThumbnails(newClips)
@@ -157,6 +167,7 @@ class VlloTimelineView(context: Context) : View(context) {
     fun setPlayheadPosition(timelineMs: Long) {
         if (touchMode != TouchMode.NONE) return
         val total = TimelineOperations.totalDurationMs(clips)
+        if (timelineMs != playheadMs) viewportCenterMs = null
         playheadMs = timelineMs.coerceIn(0L, total)
         val placement = TimelineOperations.findPlacementAt(clips, playheadMs)
         if (placement != null && placement.index != selectedClipIndex) {
@@ -167,6 +178,17 @@ class VlloTimelineView(context: Context) : View(context) {
     }
 
     fun getPlayheadPosition(): Long = playheadMs
+
+    fun showTimelineEdge(atEnd: Boolean) {
+        if (clips.isEmpty()) return
+        viewportCenterMs = if (atEnd) placements.last().timelineEndMs else 0L
+        invalidate()
+    }
+
+    fun followPlayhead() {
+        viewportCenterMs = null
+        invalidate()
+    }
 
     fun selectClip(index: Int) {
         if (index in clips.indices) {
@@ -202,14 +224,14 @@ class VlloTimelineView(context: Context) : View(context) {
     }
 
     private fun msToX(ms: Long, centerX: Float): Float {
-        val deltaMs = ms - playheadMs
+        val deltaMs = ms - visibleCenterMs
         return centerX + (deltaMs / 1000f) * pxPerSecond
     }
 
     private fun xToMs(x: Float, centerX: Float): Long {
         val deltaPx = x - centerX
         val deltaMs = ((deltaPx / pxPerSecond) * 1000f).roundToLong()
-        return playheadMs + deltaMs
+        return visibleCenterMs + deltaMs
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -336,6 +358,15 @@ class VlloTimelineView(context: Context) : View(context) {
 
             // Outer highlight border
             canvas.drawRoundRect(selRect, cornerRadiusPx, cornerRadiusPx, selectedBorderPaint)
+            val tag = "선택 ${selectedClipIndex + 1}"
+            val tagWidth = badgeTextPaint.measureText(tag) + 12f * density
+            val visibleLeft = maxOf(leftX + 8f * density, 8f * density)
+            if (minOf(rightX, w) - visibleLeft > tagWidth) {
+                val tagRect = RectF(visibleLeft, trackBottom - 24f * density,
+                    visibleLeft + tagWidth, trackBottom - 5f * density)
+                canvas.drawRoundRect(tagRect, 4f * density, 4f * density, badgeBgPaint)
+                canvas.drawText(tag, visibleLeft + 6f * density, trackBottom - 10f * density, badgeTextPaint)
+            }
 
             // Left handle ear
             val leftHandleRect = RectF(
@@ -371,10 +402,15 @@ class VlloTimelineView(context: Context) : View(context) {
             )
         }
 
-        // Draw the fixed center playhead above the clip track.
+        // Keep the actual playhead at its time when viewing another part of the timeline.
         val playheadTop = rulerHeightPx - 2f * density
         val playheadBottom = h
-        canvas.drawLine(centerX, playheadTop, centerX, playheadBottom, playheadLinePaint)
+        val playheadX = msToX(playheadMs, centerX)
+        if (viewportCenterMs != null) {
+            // A gray dashed viewing reference is deliberately distinct from the blue playhead.
+            canvas.drawLine(centerX, playheadTop, centerX, playheadBottom, viewportReferencePaint)
+        }
+        canvas.drawLine(playheadX, playheadTop, playheadX, playheadBottom, playheadLinePaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -458,8 +494,9 @@ class VlloTimelineView(context: Context) : View(context) {
                         // Keep slow movement at the normal scale and cover more time on a quick swipe.
                         val acceleration = ((speedDpPerSecond - 450f) / 1350f).coerceIn(0f, 1f)
                         val deltaMs = (-movementPx / pxPerSecond * 1000f * (1f + 7f * acceleration)).roundToLong()
-                        val targetMs = (playheadMs + deltaMs).coerceIn(0L, placements.last().timelineEndMs)
-                        if (targetMs == playheadMs) return true
+                        val targetMs = (visibleCenterMs + deltaMs).coerceIn(0L, placements.last().timelineEndMs)
+                        if (targetMs == playheadMs && viewportCenterMs == null) return true
+                        viewportCenterMs = null
                         playheadMs = targetMs
                         val placement = placements.firstOrNull { playheadMs < it.timelineEndMs } ?: placements.last()
                         if (placement.index != selectedClipIndex) {
@@ -485,6 +522,7 @@ class VlloTimelineView(context: Context) : View(context) {
                             activeTrimEndMs
                         )
                         placements = TimelineOperations.placements(clips)
+                        viewportCenterMs = null
                         playheadMs = placements[selectedClipIndex].timelineStartMs
                         listener?.onClipTrimChanged(
                             selectedClipIndex,
@@ -512,6 +550,7 @@ class VlloTimelineView(context: Context) : View(context) {
                             activeTrimEndMs
                         )
                         placements = TimelineOperations.placements(clips)
+                        viewportCenterMs = null
                         playheadMs = placements[selectedClipIndex].timelineEndMs
                         listener?.onClipTrimChanged(
                             selectedClipIndex,
@@ -542,7 +581,7 @@ class VlloTimelineView(context: Context) : View(context) {
                                 listener?.onClipSelected(selectedClipIndex)
                             }
                         }
-                        listener?.onScrubEnd(playheadMs)
+                        listener?.onScrubEnd(playheadMs, seek = isDragging)
                     }
 
                     TouchMode.TRIM_LEFT, TouchMode.TRIM_RIGHT -> {

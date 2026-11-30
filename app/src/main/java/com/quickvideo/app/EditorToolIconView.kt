@@ -27,7 +27,7 @@ class EditorToolIconView(
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = normalColor
         style = Paint.Style.STROKE
-        strokeWidth = 1.55f * density
+        strokeWidth = 1.35f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -38,7 +38,7 @@ class EditorToolIconView(
     }
 
     fun setHighlighted(active: Boolean) {
-        val c = if (active) Color.parseColor("#38BDF8") else normalColor
+        val c = if (active) EditorUi.accent else normalColor
         strokePaint.color = c
         fillPaint.color = c
         invalidate()
@@ -49,6 +49,13 @@ class EditorToolIconView(
         val w = width.toFloat()
         val cx = w / 2f
         val u = w / 24f
+        // Balance perceived size without changing the toolbar's touch target or layout.
+        val opticalScale = when (iconType) {
+            IconType.DELETE, IconType.ROTATE -> 1.1f
+            else -> 1f
+        }
+        canvas.save()
+        canvas.scale(opticalScale, opticalScale, cx, height / 2f)
 
         when (iconType) {
             IconType.CUT_TO_START, IconType.CUT_BEFORE, IconType.CUT_AFTER, IconType.CUT_TO_END -> {
@@ -152,5 +159,6 @@ class EditorToolIconView(
                 canvas.drawLine(13.5f * u, 10.5f * u, 13.5f * u, 16f * u, strokePaint)
             }
         }
+        canvas.restore()
     }
 }

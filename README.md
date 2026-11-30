@@ -1,8 +1,8 @@
-# 퀵컷 · QikCut
+# 퀵컷 · QuickCut
 
 퀵컷은 긴 레슨 영상이나 일상 영상에서 필요한 구간을 골라 MP4로 저장하는 Android 편집기입니다. 편집은 기기에서 이루어지며, 편집본은 원본과 별도 파일로 저장됩니다.
 
-QikCut is an on-device Android video editor for trimming, splitting and joining clips.
+QuickCut is an on-device Android video editor for trimming, splitting and joining clips.
 
 ## 주요 기능
 
