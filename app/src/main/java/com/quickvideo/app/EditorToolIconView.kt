@@ -18,7 +18,7 @@ class EditorToolIconView(
 
     enum class IconType {
         SPEED, ROTATE, MIRROR, MUTE_OFF, MUTE_ON, DELETE,
-        CUT_TO_START, CUT_BEFORE, SPLIT, CUT_AFTER, CUT_TO_END
+        CUT_TO_START, CUT_BEFORE, SPLIT, CUT_AFTER, CUT_TO_END, DISTORTION
     }
 
     private val density = resources.displayMetrics.density
@@ -58,6 +58,12 @@ class EditorToolIconView(
         canvas.scale(opticalScale, opticalScale, cx, height / 2f)
 
         when (iconType) {
+            IconType.DISTORTION -> {
+                canvas.drawRoundRect(RectF(4f*u,4f*u,20f*u,20f*u),2f*u,2f*u,strokePaint)
+                for (row in 0..2) for (col in 0..2) if ((row+col)%2==0) {
+                    canvas.drawRect((5f+col*5)*u,(5f+row*5)*u,(9f+col*5)*u,(9f+row*5)*u,fillPaint)
+                }
+            }
             IconType.CUT_TO_START, IconType.CUT_BEFORE, IconType.CUT_AFTER, IconType.CUT_TO_END -> {
                 val reverse = iconType == IconType.CUT_AFTER || iconType == IconType.CUT_TO_END
                 val toEdge = iconType == IconType.CUT_TO_START || iconType == IconType.CUT_TO_END

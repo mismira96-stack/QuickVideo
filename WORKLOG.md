@@ -1,5 +1,33 @@
 # QuickCut worklog
 
+## 2026-12-04 — 1.0.8 / code 9 Play Store Alpha 출시 제출 완료
+
+- 상세 릴리스 문서: [docs/releases/1.0.8.md](docs/releases/1.0.8.md), [블러 타임바 간소화 기록](WORKLOG_2026-12-04_BLUR_COMPACT.md).
+- 왼쪽 왜곡 버튼 한 번으로 블러 즉시 추가. 큰 하단 패널·종류 선택·별도 ＋ 단계 제거. 타임바에서 선택/삭제/구간 조절, 바로 아래 44dp 강도 한 줄 유지.
+- `testDebugUnitTest`, `testReleaseUnitTest`, `lintVitalRelease`, `bundleRelease` 통과 및 `QuickCut-1.0.8-code9-release.aab`(`SHA-256: 971FF4F1...`) 서명 후 Play Store `alpha` 트랙 `status: completed` 커밋 완료 (Edit ID `15886973180913261836`, `changesNotSentForReview: false`).
+- Drive 최신본 `QuickCut-1.0.8-code9-blur-compact-20261204.apk`, SHA-256 `F0338A46...`.
+
+## 2026-12-04 — Codex 후속 검토 / 1.0.7 review2
+
+- 안티의 1.0.7 마무리를 포함한 최신 코드를 확인. [전체 GUI·글자 검토 및 우선순위](REVIEW_QUICKCUT_1.0.7_GUI_2026-12-04.md), [100% 캡처](docs/reviews/quickcut-1.0.7/font100/), [130% 캡처](docs/reviews/quickcut-1.0.7/font130/).
+- 영상 배지가 `1 블러`, 아래 목록이 `2 블러`로 표시되던 번호 불일치만 추가 수정. 기존 기능·배치·인코딩 로직 유지.
+- JVM 18개/빌드 및 preview E2E 재확인. 초기 미리보기 표시 지연은 에뮬레이터 관찰이 남아 있어 폰 확인 필요. 전면 글자/레이아웃 변경은 적용하지 않고 제안으로 분리.
+- Drive 최신 APK를 `QuickCut-1.0.7-code8-vllo-distortion-review2-20261204.apk`로 갱신. SHA-256 `E1EDF38A...`. 실기기 확인 전 Play 미제출.
+
+## 2026-12-04 — 1.0.7 / code 8 VLLO 스타일 왜곡(모자이크·블러) UI 마무리
+
+- [상세 구현·검증·버그 수정 기록](WORKLOG_2026-12-03.md).
+- Codex 작업 이어받아 마무리: 타임라인 직하단 전용 `왜곡/모자이크` 트랙 행(비겹침 단일 행 팩킹, 모자이크 파랑/블러 보라 구분, 선택 시 흰 테두리·좌우 `< >` 핸들, 연속 재생선), 모자이크+2-pass 가우시안 블러+강도(1~100%), 미리보기 4모서리 리사이즈 핸들, 파랑 `완료` 버튼 및 큰 글씨 대응 여백 정리.
+- 스크린샷 픽셀 검사 중 발견한 일시정지 Undo 직후 `FALLBACK` 고정 레이스 컨디션(`MosaicPreviewState` 재생 스레드 타임라인 동기화 + 자동 재렌더) 수정 및 모자이크+블러 프리뷰/추출 E2E 통과.
+- Google Drive `퀵비디오-latest.apk` / `QuickCut-1.0.7-code8-vllo-distortion-20261204.apk` (`SHA-256: F40AC2C7...`) 업로드 완료. 실기기 확인 전 Play 출시하지 않음.
+
+## 2026-12-04 — 1.0.6 / code 7 구간 모자이크 확인용
+
+- [모자이크 구현·anti 리뷰 반영·검증 기록](WORKLOG_2026-12-03.md).
+- 여러 개의 시간 구간, 영상 위 영역 이동/크기 조절, 시작/끝·직접 시간 입력, 구간 삭제·Undo, GPU 미리보기/저장 적용.
+- 기존 하단 도구 배치 및 편집 정책 유지. 앱 기본 파랑/시안 스타일 유지.
+- 사용자 요청에 따라 Drive로 **퀵컷 테스트** APK 전달. 사용자 실기기 확인 전 Play 출시하지 않음.
+
 ## 2026-11-27 — 1.0.5 / code 6 Play Store Alpha 출시 제출 완료
 
 - 상세 릴리스 문서: [docs/releases/1.0.5.md](docs/releases/1.0.5.md)

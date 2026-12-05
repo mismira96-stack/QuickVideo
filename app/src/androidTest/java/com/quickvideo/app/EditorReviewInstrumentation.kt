@@ -18,10 +18,18 @@ import kotlin.math.abs
 class EditorReviewInstrumentation : Instrumentation() {
     private var exportSource: String? = null
     private var previewOnly = false
+    private var mosaicOnly = false
+    private var mosaicPreviewOnly = false
+    private var mosaicExportOnly = false
+    private var guiReview = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         exportSource = arguments?.getString("sourceUri")
         previewOnly = arguments?.getString("preview") == "true"
+        mosaicOnly = arguments?.getString("mosaic") != null
+        mosaicPreviewOnly = arguments?.getString("mosaic") == "preview"
+        mosaicExportOnly = arguments?.getString("mosaic") == "export"
+        guiReview = arguments?.getString("guiReview") == "true"
         if (arguments?.getString("fixture") == "true") {
             val fixture = File(targetContext.filesDir, "instrumentation-fixture.mp4")
             context.assets.open("quickcut-review-source.mp4").use { input ->
@@ -33,6 +41,8 @@ class EditorReviewInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        if (guiReview) { GuiReview(this).run(); return }
+        if (mosaicOnly) { MosaicReview(this, mosaicPreviewOnly, mosaicExportOnly).run(); return }
         val results = Bundle()
         try {
             if (previewOnly) {

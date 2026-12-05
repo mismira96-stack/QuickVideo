@@ -21,7 +21,8 @@ data class VideoClip(
     val positionX: Float = 0f,
     val positionY: Float = 0f,
     val width: Int = 1080,
-    val height: Int = 1920
+    val height: Int = 1920,
+    val mosaics: List<MosaicRegion> = emptyList()
 ) {
     val trimmedSourceDurationMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(MIN_CLIP_SOURCE_MS)

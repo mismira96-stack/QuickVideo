@@ -1,0 +1,6 @@
+INSTRUMENTATION_RESULT: compactBlur=PASS: one-tap BLUR at playhead, repeat add, range selection, 3-control strength row, done retains effect, track delete/strength/time-range Undo
+INSTRUMENTATION_RESULT: fixturePreviewAt1500Rendered=true
+INSTRUMENTATION_RESULT: screenshots=/storage/emulated/0/Android/data/com.photolab.quickvideo.debug/files/gui-review-130
+INSTRUMENTATION_RESULT: sourceFrameZeroColors=1
+INSTRUMENTATION_RESULT: textFindings=
+INSTRUMENTATION_CODE: -1

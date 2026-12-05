@@ -1,0 +1,8 @@
+INSTRUMENTATION_RESULT: mosaicUndo=PASS: add and actual box drag each undo in one step
+INSTRUMENTATION_RESULT: narrowRanges=PASS: 20dp interval independently resizes left/right and moves its body
+INSTRUMENTATION_RESULT: pausedEdit=PASS: effect refreshes while paused without moving timeline
+INSTRUMENTATION_RESULT: previewClock=PASS: seek across split clips uses original timestamps and exact interval gating
+INSTRUMENTATION_RESULT: previewInsideRegionRgbError=7.751280692457163
+INSTRUMENTATION_RESULT: previewOutsideRegionRgbError=3.3281683043587806
+INSTRUMENTATION_RESULT: previewPixels=TextureView sampled colors=196
+INSTRUMENTATION_CODE: -1

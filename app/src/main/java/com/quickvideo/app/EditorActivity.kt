@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
@@ -55,7 +56,7 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 
-class EditorActivity : AppCompatActivity() {
+class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
 
     companion object {
         const val EXTRA_VIDEO_URI_STRINGS = "extra_video_uri_strings"
@@ -66,6 +67,9 @@ class EditorActivity : AppCompatActivity() {
     private lateinit var aspectContainer: AspectRatioFrameLayout
     private lateinit var transformOverlayView: VlloTransformOverlayView
     private lateinit var timelineView: VlloTimelineView
+    private lateinit var mosaicEditor: MosaicEditor
+    private val mosaicPreview = MosaicPreviewState()
+    private val mosaicEffects = MosaicEffect.create { mosaicPreview.regions(it) }
 
     private lateinit var timeIndicatorText: TextView
     private lateinit var ratioBadgeButton: TextView
@@ -142,9 +146,15 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun setupPlayer() {
-        player = ExoPlayer.Builder(this).build().apply {
+        player = ExoPlayer.Builder(this, mosaicPreview.renderers(this)).build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
+            // Media3 1.4.1 requires effects-pipeline initialization before the first prepare().
+            setVideoEffects(mosaicEffects)
             addListener(object : Player.Listener {
+                override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                    val needRedraw = mosaicPreview.consumeFallbackRendered() && !isPlaying && playbackState == Player.STATE_READY
+                    updateMosaicPreview(render = needRedraw)
+                }
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                     val idx = currentMediaItemIndex
                     if (idx in clips.indices) {
@@ -170,6 +180,9 @@ class EditorActivity : AppCompatActivity() {
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY && !isPlaying && mosaicPreview.consumeFallbackRendered()) {
+                        updateMosaicPreview(render = true)
+                    }
                     if (playbackState == Player.STATE_ENDED && playWhenReady) {
                         pause()
                         val total = TimelineOperations.totalDurationMs(clips)
@@ -323,6 +336,30 @@ class EditorActivity : AppCompatActivity() {
             player = this@EditorActivity.player
         }
         aspectContainer.addView(playerView)
+        playerView.videoSurfaceView?.addOnLayoutChangeListener { surface, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                surface.post {
+                    if (!isDestroyed && surface.width > 0 && surface.height > 0) {
+                        if (oldRight > oldLeft && oldBottom > oldTop && surface is android.view.TextureView) {
+                            // Recreate the output Surface as well as its logical size. Some EGL
+                            // producers retain the old buffer geometry when a paused panel resizes.
+                            player.clearVideoTextureView(surface)
+                            player.setVideoTextureView(surface)
+                        }
+                        // Panel expansion resizes the TextureView. Keep the effects output canvas
+                        // in sync even when Media3's surface-size callback is delayed while paused.
+                        for (i in 0 until player.rendererCount) {
+                            if (player.getRendererType(i) == androidx.media3.common.C.TRACK_TYPE_VIDEO) {
+                                player.createMessage(player.getRenderer(i))
+                                    .setType(androidx.media3.exoplayer.Renderer.MSG_SET_VIDEO_OUTPUT_RESOLUTION)
+                                    .setPayload(androidx.media3.common.util.Size(surface.width, surface.height)).send()
+                            }
+                        }
+                        if (clips.any { it.mosaics.isNotEmpty() } && player.playbackState == Player.STATE_READY && !player.isPlaying) updateMosaicPreview(true)
+                    }
+                }
+            }
+        }
         previewStage.addView(aspectContainer)
 
         // Interactive touch overlay for finger drag rotation & pinch/handle scaling
@@ -592,6 +629,10 @@ class EditorActivity : AppCompatActivity() {
 
         transformPanel = buildTransformControlPanel()
         root.addView(transformPanel)
+        mosaicEditor = MosaicEditor(this, this, timelineView)
+        previewStage.addView(mosaicEditor.overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(mosaicEditor.track, root.indexOfChild(cutTrimBar))
+        root.addView(mosaicEditor.panel, root.indexOfChild(cutTrimBar))
 
         // Bottom clip tools: delete stays first for repeated split-and-delete editing.
         val actionBar = LinearLayout(this).apply {
@@ -671,6 +712,18 @@ class EditorActivity : AppCompatActivity() {
                 dp(8),
                 dp(16) + sysBars.right,
                 dp(8)
+            )
+            mosaicEditor.track.setPadding(
+                sysBars.left,
+                0,
+                sysBars.right,
+                0
+            )
+            mosaicEditor.panel.setPadding(
+                dp(12) + sysBars.left,
+                0,
+                dp(12) + sysBars.right,
+                0
             )
             actionBar.setPadding(
                 dp(6) + sysBars.left,
@@ -1200,6 +1253,7 @@ class EditorActivity : AppCompatActivity() {
      * Tool Bar Action 1: 배속 (Speed 0.25x ~ 2.0x)
      */
     private fun toggleSpeedPanel() {
+        if (::mosaicEditor.isInitialized) mosaicEditor.close()
         if (speedPanel.visibility == View.VISIBLE) {
             speedPanel.visibility = View.GONE
         } else {
@@ -1217,6 +1271,7 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun setTransformMode(active: Boolean) {
+        if (active && ::mosaicEditor.isInitialized) mosaicEditor.close()
         isTransformModeActive = active
         if (active) {
             ensureSelectedClipForTransform()
@@ -1406,6 +1461,7 @@ class EditorActivity : AppCompatActivity() {
             positionX = clip.positionX,
             positionY = clip.positionY
         )
+        if (::mosaicEditor.isInitialized) mosaicEditor.refresh(false)
     }
 
     private fun rebuildPlayerPlaylist(targetTimelineMs: Long, autoPlay: Boolean) {
@@ -1423,6 +1479,7 @@ class EditorActivity : AppCompatActivity() {
                 .build()
         }
 
+        mosaicPreview.update(clips, player.currentTimeline)
         player.setMediaItems(mediaItems)
         player.prepare()
 
@@ -1436,6 +1493,8 @@ class EditorActivity : AppCompatActivity() {
         syncSpeedPanelToSelectedClip()
         syncTransformPanelToSelectedClip()
         updateUndoButtonState()
+        updateMosaicPreview()
+        if (::mosaicEditor.isInitialized) mosaicEditor.refresh()
 
         if (autoPlay) {
             player.play()
@@ -1518,9 +1577,11 @@ class EditorActivity : AppCompatActivity() {
     private fun updateTimeLabel(currentMs: Long, totalMs: Long) {
         timeIndicatorText.text =
             "${TimelineOperations.formatDuration(currentMs, true)}/${TimelineOperations.formatDuration(totalMs, true)}"
+        if (::mosaicEditor.isInitialized) mosaicEditor.refresh(false)
     }
 
     private fun updateClipInfoUi() {
+        if (::mosaicEditor.isInitialized) mosaicEditor.refresh(false)
         val clip = clips.getOrNull(selectedClipIndex) ?: return
         val speedText = String.format("%.2fx", clip.speed).replace(".00x", ".0x")
         val orientText = if (clip.isPortrait) "세로" else "가로"
@@ -1575,6 +1636,50 @@ class EditorActivity : AppCompatActivity() {
             muteActionLabel.setTextColor(
                 if (clip.isMuted) EditorUi.accent else Color.parseColor("#D8E0F2")
             )
+        }
+    }
+
+    private fun updateMosaicPreview(render: Boolean = false) {
+        if (!::player.isInitialized) return
+        mosaicPreview.update(clips, player.currentTimeline)
+        if (render && clips.isNotEmpty()) {
+            player.pause()
+            val index = player.currentMediaItemIndex
+            val position = player.currentPosition
+            // Seeking to the same millisecond is a Media3 no-op. Flush the paused frame,
+            // then restore its exact position so changed regions are decoded again.
+            player.seekTo(index, if (position > 0) position - 1 else 1)
+            player.seekTo(index, position)
+        }
+    }
+
+    override val mosaicClips: List<VideoClip> get() = clips
+    override val mosaicSelectedClip: Int get() = selectedClipIndex
+    override val mosaicTimeMs: Long get() = timelineView.getPlayheadPosition()
+    override fun mosaicCheckpoint() { player.pause(); pushUndoSnapshot() }
+    override fun mosaicEnter() {
+        speedPanel.visibility = View.GONE
+        setTransformMode(false)
+        ensureSelectedClipForTransform()
+    }
+    override fun mosaicSelect(index: Int) { timelineView.selectClip(index) }
+    override fun mosaicSeek(timeMs: Long) {
+        player.pause(); timelineView.setPlayheadPosition(timeMs); seekPlayerToTimelineMs(timeMs)
+        updateTimeLabel(timeMs, TimelineOperations.totalDurationMs(clips))
+    }
+    override fun mosaicCommit(clips: List<VideoClip>, render: Boolean) {
+        this.clips = clips
+        updateMosaicPreview(render)
+        timelineView.setTimelineData(clips, selectedClipIndex, timelineView.getPlayheadPosition())
+        updateClipInfoUi()
+    }
+    override fun mosaicSourceToView(clip: VideoClip): Matrix {
+        val fit = minOf(playerView.width.toFloat() / clip.width, playerView.height.toFloat() / clip.height)
+        return Matrix().apply {
+            setScale(clip.width * fit, clip.height * fit)
+            postTranslate((playerView.width - clip.width * fit) / 2f, (playerView.height - clip.height * fit) / 2f)
+            postConcat(playerView.matrix)
+            postTranslate((aspectContainer.left + playerView.left).toFloat(), (aspectContainer.top + playerView.top).toFloat())
         }
     }
 

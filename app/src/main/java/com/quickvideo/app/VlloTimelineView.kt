@@ -33,6 +33,9 @@ class VlloTimelineView(context: Context) : View(context) {
     }
 
     var listener: Listener? = null
+    var onViewportChanged: (() -> Unit)? = null
+    fun timeToScreenX(timeMs: Long) = msToX(timeMs, width / 2f)
+    fun screenXToTime(x: Float) = xToMs(x, width / 2f)
 
     private var clips: List<VideoClip> = emptyList()
     private var placements: List<ClipPlacement> = emptyList()
@@ -411,6 +414,7 @@ class VlloTimelineView(context: Context) : View(context) {
             canvas.drawLine(centerX, playheadTop, centerX, playheadBottom, viewportReferencePaint)
         }
         canvas.drawLine(playheadX, playheadTop, playheadX, playheadBottom, playheadLinePaint)
+        onViewportChanged?.invoke()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

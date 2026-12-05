@@ -1,0 +1,1 @@
+No vertically clipped TextViews detected in activity content; dialog text checked in screenshots.

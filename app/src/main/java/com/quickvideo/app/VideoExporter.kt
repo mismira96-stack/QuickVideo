@@ -108,7 +108,9 @@ object VideoExporter {
         val allMuted = clips.all { it.isMuted }
         val (outWidth, outHeight) = computeOutputDimensions(clips.firstOrNull(), resolution, aspectRatio)
 
+        var compositionOffsetUs = 0L
         val editedItems = clips.map { clip ->
+            val itemStartUs = compositionOffsetUs
             val mediaItem = MediaItem.Builder()
                 .setUri(requireNotNull(clip.uri))
                 .setClippingConfiguration(
@@ -121,6 +123,13 @@ object VideoExporter {
 
             val audioProcessors = mutableListOf<AudioProcessor>()
             val videoEffects = mutableListOf<Effect>()
+            if (clip.mosaics.isNotEmpty()) {
+                // Transformer adds prior items' post-effect durations before item effects.
+                // Remove that composition offset, then restore the source trim offset.
+                videoEffects.addAll(MosaicEffect.create { timeUs ->
+                    MosaicOperations.active(clip, clip.trimStartMs + (timeUs - itemStartUs).coerceAtLeast(0L) / 1000L)
+                })
+            }
 
             if (clip.isMuted && !allMuted) {
                 audioProcessors.add(MuteAudioProcessor())
@@ -158,6 +167,11 @@ object VideoExporter {
                 .setRemoveAudio(allMuted)
                 .setEffects(Effects(audioProcessors, videoEffects))
                 .build()
+                .also {
+                    compositionOffsetUs += videoEffects.fold((clip.trimEndMs - clip.trimStartMs) * 1000L) { duration, effect ->
+                        if (effect is androidx.media3.effect.GlEffect) effect.getDurationAfterEffectApplied(duration) else duration
+                    }
+                }
         }
 
         val sequence = EditedMediaItemSequence(editedItems)
@@ -201,6 +215,8 @@ object VideoExporter {
                     exportException: ExportException
                 ) {
                     mainHandler.removeCallbacks(progressRunnable)
+                    if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+                        android.util.Log.e("QuickCutExport", "Export failed", exportException)
                     tempFile.delete()
                     if (isCancelled) return
                     callback.onError(
