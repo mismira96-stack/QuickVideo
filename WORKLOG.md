@@ -1,5 +1,16 @@
 # QuickCut worklog
 
+## 2026-12-06 — 1.0.9 / code 10 Play Store Alpha 출시 제출 완료 (자동 임시저장 · 최근 편집 이어하기 · 분할 재생 수정)
+
+- 상세 릴리스 문서: [docs/releases/1.0.9.md](docs/releases/1.0.9.md), [1~3차 교차 리뷰 및 수정 기록](REVIEW_ANTIGRAVITY_1.0.9_2026-12-06.md).
+- 실사용 중 추출(저장) 후 다른 앱 전환 시 백그라운드 종료로 편집본이 초기화되던 문제 및 다중 분할 후 1번 클립 재생 시 오디오만 나오던 문제 해결.
+- **실시간 자동 임시저장 (`EditorDraftStore.kt`)**: 컷·분할·배속·회전/확대(4배)/위치·좌우반전·음소거·블러 구간·화면비율·재생 위치를 `filesDir/quickcut_last_draft.json`에 250ms 디바운스 직렬 IO 백그라운드 저장 + `AtomicLong` 세대 번호로 순서 역전 차단. `onPause`/`onSaveInstanceState`/추출 직전 동기 flush.
+- **메인 화면 `최근 편집 이어하기` 배너 (`MainActivity.kt`)**: 저장된 드래프트 원탭 복구 / `✕` 삭제, Photo Picker `takePersistableUriPermission`, 일부·전체 접근 불가 시 원본 드래프트 보존 및 클립 ID/로컬 오프셋 재매핑.
+- **저장 중 딴짓·화면꺼짐 보호 (`VideoExportManager.kt`, `EditorExportDialogs.kt`)**: 앱 단위 내보내기 상태 관리, `onPause` UI 분리, 사용자 `닫기` 시 완료 상태 소비, 저장 중 `FLAG_KEEP_SCREEN_ON`. 추가 민감 권한 없음.
+- **다중 분할 후 첫 클립 검은 화면 수정 (`EditorActivity.kt`)**: 블러 미사용 시 네이티브 MediaCodec 직접 재생, `rebuildPlayerPlaylist` 원자적 `setMediaItems(items, startIndex, startOffsetMs)`, 블러 활성 시 역방향 클립 이동(`ensureSelectedClipForTransform`·지그재그 스크럽 포함) 파이프라인 리셋.
+- 검증 & 제출: `testDebugUnitTest` · `testReleaseUnitTest`(JVM 23개 PASS), `lintVitalRelease`, `bundleRelease` 통과 및 `QuickCut-1.0.9-code10-release.aab`(`SHA-256: 84F0929D...`) 서명 후 Play Store `alpha` 트랙 `status: completed` 커밋 완료 (Edit ID `09167870000240932078`, `changesNotSentForReview: false`).
+- Google Drive 테스트 APK (`퀵비디오-latest.apk`, `QuickCut-1.0.9-code10-final-20261206.apk`, SHA-256 `D97DF2CE...`) 동기화 완료.
+
 ## 2026-12-04 — 1.0.8 / code 9 Play Store Alpha 출시 제출 완료
 
 - 상세 릴리스 문서: [docs/releases/1.0.8.md](docs/releases/1.0.8.md), [블러 타임바 간소화 기록](WORKLOG_2026-12-04_BLUR_COMPACT.md).

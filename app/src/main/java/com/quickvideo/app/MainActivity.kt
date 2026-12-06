@@ -51,6 +51,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var startEditButton: TextView
     private lateinit var clearSelectionButton: TextView
     private lateinit var videoCountBadge: TextView
+    private lateinit var resumeDraftCard: LinearLayout
+    private lateinit var resumeDraftMeta: TextView
 
     private val selectedVideos = mutableListOf<GalleryVideoItem>()
     private var galleryItems: List<GalleryListItem> = emptyList()
@@ -66,6 +68,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.PickMultipleVisualMedia(20)
     ) { uris ->
         if (uris.isNotEmpty()) {
+            EditorDraftStore.persistReadPermissions(this, uris)
             launchEditorWithUris(uris)
         }
     }
@@ -78,6 +81,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshResumeDraftBanner()
         if (hasVideoPermission() && galleryItems.isEmpty()) {
             loadVideos()
         }
@@ -188,6 +192,83 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#131722"))
         }
         mainColumn.addView(subHintBar)
+
+        // VLLO-style auto-saved draft resume banner (shown only when a valid draft exists)
+        resumeDraftCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#1B2436"))
+                setStroke(dp(1), Color.parseColor("#2E4470"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(dp(12), dp(8), dp(12), dp(4))
+            }
+            setOnClickListener { resumeSavedDraft() }
+        }
+        val draftTextCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        draftTextCol.addView(TextView(this).apply {
+            text = "최근 편집 이어하기"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            includeFontPadding = false
+            maxLines = 1
+        })
+        resumeDraftMeta = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor("#9CB4DC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            includeFontPadding = false
+            maxLines = 2
+            setPadding(0, dp(3), 0, 0)
+        }
+        draftTextCol.addView(resumeDraftMeta)
+        resumeDraftCard.addView(draftTextCol)
+
+        val resumeActionBtn = TextView(this).apply {
+            text = "이어하기"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            minHeight = dp(38)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(EditorUi.primary)
+            }
+            setOnClickListener { resumeSavedDraft() }
+        }
+        resumeDraftCard.addView(resumeActionBtn)
+
+        val dismissDraftBtn = TextView(this).apply {
+            text = "✕"
+            contentDescription = "임시저장 삭제"
+            setTextColor(Color.parseColor("#8FA0C0"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            minWidth = dp(36)
+            minHeight = dp(38)
+            setOnClickListener {
+                EditorDraftStore.clear(this@MainActivity)
+                resumeDraftCard.visibility = View.GONE
+            }
+        }
+        resumeDraftCard.addView(dismissDraftBtn)
+        mainColumn.addView(resumeDraftCard)
 
         // Content area
         val contentFrame = FrameLayout(this).apply {
@@ -439,6 +520,37 @@ class MainActivity : AppCompatActivity() {
             arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
         }
         permissionLauncher.launch(perms)
+    }
+
+    private fun refreshResumeDraftBanner() {
+        lifecycleScope.launch {
+            val resolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val raw = EditorDraftStore.load(this@MainActivity) ?: return@withContext null
+                raw to EditorDraftStore.resolveAccessibleClips(this@MainActivity, raw)
+            }
+            if (resolved == null) {
+                resumeDraftCard.visibility = View.GONE
+                return@launch
+            }
+            val (rawDraft, resolution) = resolved
+            val displayDraft = resolution.accessibleDraft ?: rawDraft
+            val dur = TimelineOperations.formatDuration(displayDraft.totalDurationMs, true)
+            val timeStr = if (rawDraft.savedAtMs > 0L) {
+                java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date(rawDraft.savedAtMs))
+            } else ""
+            val blurPart = if (displayDraft.distortionCount > 0) " · 블러 ${displayDraft.distortionCount}개" else ""
+            val missingPart = if (resolution.hasMissing) " · 원본 ${resolution.missingCount}개 접근 불가" else ""
+            val timePart = if (timeStr.isNotEmpty()) " · $timeStr" else ""
+            resumeDraftMeta.text = "클립 ${rawDraft.clips.size}개 · $dur$blurPart$missingPart$timePart"
+            resumeDraftCard.visibility = View.VISIBLE
+        }
+    }
+
+    private fun resumeSavedDraft() {
+        val intent = Intent(this, EditorActivity::class.java).apply {
+            putExtra(EditorActivity.EXTRA_RESUME_DRAFT, true)
+        }
+        startActivity(intent)
     }
 
     private fun checkPermissionAndLoad() {

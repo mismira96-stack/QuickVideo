@@ -60,6 +60,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
 
     companion object {
         const val EXTRA_VIDEO_URI_STRINGS = "extra_video_uri_strings"
+        const val EXTRA_RESUME_DRAFT = "extra_resume_draft"
     }
 
     private lateinit var player: ExoPlayer
@@ -70,6 +71,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     private lateinit var mosaicEditor: MosaicEditor
     private val mosaicPreview = MosaicPreviewState()
     private val mosaicEffects = MosaicEffect.create { mosaicPreview.regions(it) }
+    private var videoEffectsEnabled = false
 
     private lateinit var timeIndicatorText: TextView
     private lateinit var ratioBadgeButton: TextView
@@ -110,11 +112,16 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isScrubbing = false
     private var lastScrubSeekUptimeMs = 0L
+    private var scrubLastTargetIndex = -1
+    private var scrubCrossedBackward = false
+    private var draftOverwriteProtected = false
+    private val debouncedDraftSave = Runnable { saveCurrentDraft(sync = false) }
 
     private val addVideoLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(15)
     ) { uris ->
         if (uris.isNotEmpty()) {
+            EditorDraftStore.persistReadPermissions(this, uris)
             appendVideoUris(uris)
         }
     }
@@ -133,8 +140,14 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         setupPlayer()
         setupUi()
 
+        val resumeDraft = intent.getBooleanExtra(EXTRA_RESUME_DRAFT, false) || savedInstanceState != null
         val uriStrings = intent.getStringArrayListExtra(EXTRA_VIDEO_URI_STRINGS) ?: arrayListOf()
         val initialUris = uriStrings.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+
+        if (resumeDraft) {
+            loadSavedDraft(fallbackUris = initialUris, notifyRestored = true)
+            return
+        }
 
         if (initialUris.isEmpty()) {
             Toast.makeText(this, "선택된 동영상이 없습니다.", Toast.LENGTH_SHORT).show()
@@ -145,14 +158,35 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         loadInitialClips(initialUris)
     }
 
-    private fun setupPlayer() {
-        player = ExoPlayer.Builder(this, mosaicPreview.renderers(this)).build().apply {
+    private fun ensurePlayerEffectsMode(enableEffects: Boolean, forceRecreate: Boolean = false) {
+        if (::player.isInitialized && videoEffectsEnabled == enableEffects && !forceRecreate) return
+        if (::player.isInitialized) {
+            if (::playerView.isInitialized) playerView.player = null
+            player.release()
+        }
+        setupPlayer(enableEffects)
+        if (::playerView.isInitialized) {
+            playerView.player = player
+        }
+    }
+
+    private fun setupPlayer(enableEffects: Boolean = false) {
+        videoEffectsEnabled = enableEffects
+        val builder = if (enableEffects) {
+            ExoPlayer.Builder(this, mosaicPreview.renderers(this))
+        } else {
+            ExoPlayer.Builder(this)
+        }
+        player = builder.build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
-            // Media3 1.4.1 requires effects-pipeline initialization before the first prepare().
-            setVideoEffects(mosaicEffects)
+            // Attach GPU effects only when blur/mosaic regions exist; avoids Media3 1.4.1
+            // VideoSink backward-seek black-screen bug on multi-split clipped playlists.
+            if (enableEffects) {
+                setVideoEffects(mosaicEffects)
+            }
             addListener(object : Player.Listener {
                 override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                    val needRedraw = mosaicPreview.consumeFallbackRendered() && !isPlaying && playbackState == Player.STATE_READY
+                    val needRedraw = videoEffectsEnabled && mosaicPreview.consumeFallbackRendered() && !isPlaying && playbackState == Player.STATE_READY
                     updateMosaicPreview(render = needRedraw)
                 }
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -339,7 +373,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         playerView.videoSurfaceView?.addOnLayoutChangeListener { surface, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
                 surface.post {
-                    if (!isDestroyed && surface.width > 0 && surface.height > 0) {
+                    if (!isDestroyed && videoEffectsEnabled && surface.width > 0 && surface.height > 0) {
                         if (oldRight > oldLeft && oldBottom > oldTop && surface is android.view.TextureView) {
                             // Recreate the output Surface as well as its logical size. Some EGL
                             // producers retain the old buffer geometry when a paused panel resizes.
@@ -388,6 +422,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                     applyClipTransformToPreview(clips[selectedClipIndex])
                     updateClipInfoUi()
                     syncTransformPanelToSelectedClip()
+                    scheduleDraftSave()
                     timelineView.setTimelineData(clips, selectedClipIndex, timelineView.getPlayheadPosition())
                 }
             }
@@ -399,6 +434,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                     applyClipTransformToPreview(clips[selectedClipIndex])
                     updateClipInfoUi()
                     syncTransformPanelToSelectedClip()
+                    scheduleDraftSave()
                     timelineView.setTimelineData(clips, selectedClipIndex, timelineView.getPlayheadPosition())
                     Toast.makeText(this@EditorActivity, "위치·각도·크기를 초기화했습니다.", Toast.LENGTH_SHORT).show()
                 }
@@ -537,10 +573,17 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                 override fun onScrubStart() {
                     isScrubbing = true
                     lastScrubSeekUptimeMs = 0L
+                    scrubLastTargetIndex = player.currentMediaItemIndex
+                    scrubCrossedBackward = false
                     player.pause()
                 }
 
                 override fun onScrubTo(timelineMs: Long) {
+                    val targetIdx = TimelineOperations.findPlacementAt(clips, timelineMs)?.index ?: -1
+                    if (scrubLastTargetIndex >= 0 && targetIdx in clips.indices && targetIdx < scrubLastTargetIndex) {
+                        scrubCrossedBackward = true
+                    }
+                    if (targetIdx >= 0) scrubLastTargetIndex = targetIdx
                     val now = SystemClock.uptimeMillis()
                     if (lastScrubSeekUptimeMs == 0L || now - lastScrubSeekUptimeMs >= 80L) {
                         if (lastScrubSeekUptimeMs == 0L) {
@@ -555,7 +598,20 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                 override fun onScrubEnd(timelineMs: Long, seek: Boolean) {
                     isScrubbing = false
                     player.setSeekParameters(SeekParameters.EXACT)
-                    if (seek) seekPlayerToTimelineMs(timelineMs)
+                    val targetIdx = TimelineOperations.findPlacementAt(clips, timelineMs)?.index ?: -1
+                    if (scrubLastTargetIndex >= 0 && targetIdx in clips.indices && targetIdx < scrubLastTargetIndex) {
+                        scrubCrossedBackward = true
+                    }
+                    val crossedBack = scrubCrossedBackward
+                    scrubLastTargetIndex = -1
+                    scrubCrossedBackward = false
+                    if (seek) {
+                        if (videoEffectsEnabled && crossedBack) {
+                            rebuildPlayerPlaylistInternal(targetTimelineMs = timelineMs, autoPlay = false, forceResetEffects = true)
+                        } else {
+                            seekPlayerToTimelineMs(timelineMs)
+                        }
+                    }
                     updateTimeLabel(timelineMs, TimelineOperations.totalDurationMs(clips))
                 }
 
@@ -901,6 +957,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                     applyClipTransformToPreview(clips[selectedClipIndex])
                     updateClipInfoUi()
                     syncTransformPanelToSelectedClip()
+                    scheduleDraftSave()
                     timelineView.setTimelineData(clips, selectedClipIndex, timelineView.getPlayheadPosition())
                 }
             }
@@ -967,7 +1024,9 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                     ensureSelectedClipForTransform()
                 }
 
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    scheduleDraftSave()
+                }
             })
         }
         angleRow.addView(rotationSeekBar)
@@ -1003,7 +1062,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         scaleRow.addView(scaleLabel)
 
         scaleSeekBar = SeekBar(this).apply {
-            max = 270 // 0..270 => 30% .. 300%
+            max = 370 // 0..370 => 30% .. 400%
             progress = 70 // 100%
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -1030,7 +1089,9 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                     ensureSelectedClipForTransform()
                 }
 
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    scheduleDraftSave()
+                }
             })
         }
         scaleRow.addView(scaleSeekBar)
@@ -1093,6 +1154,98 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         return Triple(container, iconView, labelView)
     }
 
+    private fun loadSavedDraft(fallbackUris: List<Uri>, notifyRestored: Boolean) {
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val raw = EditorDraftStore.load(this@EditorActivity) ?: return@withContext null
+                raw to EditorDraftStore.resolveAccessibleClips(this@EditorActivity, raw)
+            }
+            if (loaded != null) {
+                val (_, resolution) = loaded
+                val restored = resolution.accessibleDraft
+                if (restored != null && !resolution.hasMissing) {
+                    applyRestoredDraft(restored, protectOverwrite = false, notifyRestored = notifyRestored)
+                    return@launch
+                }
+                if (restored != null && resolution.hasMissing) {
+                    // Do NOT silently drop missing clips or overwrite the saved draft file.
+                    AlertDialog.Builder(this@EditorActivity)
+                        .setTitle("일부 원본 영상에 접근할 수 없어요")
+                        .setMessage(
+                            "임시저장된 ${resolution.totalCount}개 중 ${resolution.missingCount}개 원본 파일에 현재 접근할 수 없습니다.\n\n" +
+                                "남은 ${restored.clips.size}개 클립만 임시로 열어 볼까요? 새로 편집하기 전까지 원래 임시저장은 그대로 보관됩니다."
+                        )
+                        .setCancelable(false)
+                        .setNegativeButton("돌아가기") { _, _ -> finish() }
+                        .setPositiveButton("남은 클립 열기") { _, _ ->
+                            applyRestoredDraft(restored, protectOverwrite = true, notifyRestored = false)
+                        }
+                        .show()
+                    return@launch
+                }
+                // All clips in a valid saved draft are currently unreadable:
+                // ALWAYS preserve the saved draft untouched (never fall back to unedited Intent URIs).
+                Toast.makeText(
+                    this@EditorActivity,
+                    "원본 영상에 접근할 수 없습니다. 권한이나 저장소를 확인한 뒤 다시 시도해 주세요.",
+                    Toast.LENGTH_LONG
+                ).show()
+                finish()
+                return@launch
+            }
+            if (fallbackUris.isNotEmpty()) {
+                loadInitialClips(fallbackUris)
+            } else {
+                Toast.makeText(this@EditorActivity, "복구할 임시저장 내역이 없습니다.", Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        }
+    }
+
+    private fun applyRestoredDraft(restored: EditorDraft, protectOverwrite: Boolean, notifyRestored: Boolean) {
+        draftOverwriteProtected = protectOverwrite
+        clips = restored.clips
+        aspectRatioOption = restored.aspectRatio
+        ratioBadgeButton.text = "비율: ${aspectRatioOption.label}"
+        selectedClipIndex = restored.selectedClipIndex.coerceIn(0, clips.lastIndex)
+        updateAspectContainerRatio()
+        rebuildPlayerPlaylistInternal(
+            targetTimelineMs = restored.playheadMs,
+            autoPlay = false,
+            forceResetEffects = false,
+            saveDraft = !protectOverwrite
+        )
+        if (notifyRestored) {
+            Toast.makeText(this, "이전 편집 내용을 복구했습니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun scheduleDraftSave(userEdit: Boolean = true) {
+        if (userEdit) draftOverwriteProtected = false
+        if (draftOverwriteProtected || clips.isEmpty() || !::timelineView.isInitialized) return
+        mainHandler.removeCallbacks(debouncedDraftSave)
+        mainHandler.postDelayed(debouncedDraftSave, 250L)
+    }
+
+    private fun saveCurrentDraft(sync: Boolean = false) {
+        if (draftOverwriteProtected || clips.isEmpty() || !::timelineView.isInitialized) return
+        val safeIndex = selectedClipIndex.coerceIn(0, clips.lastIndex)
+        val draft = EditorDraft(
+            savedAtMs = System.currentTimeMillis(),
+            aspectRatio = aspectRatioOption,
+            selectedClipIndex = safeIndex,
+            playheadMs = timelineView.getPlayheadPosition(),
+            clips = clips.toList(),
+            selectedClipId = clips[safeIndex].id
+        )
+        if (sync) {
+            mainHandler.removeCallbacks(debouncedDraftSave)
+            EditorDraftStore.save(this, draft)
+        } else {
+            EditorDraftStore.saveAsync(this, draft)
+        }
+    }
+
     private fun loadInitialClips(uris: List<Uri>) {
         lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) {
@@ -1127,6 +1280,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     }
 
     private fun pushUndoSnapshot() {
+        draftOverwriteProtected = false
         if (clips.isNotEmpty()) {
             if (undoStack.size >= 20) undoStack.removeFirst()
             undoStack.addLast(EditSnapshot(clips.toList(), clips.getOrNull(selectedClipIndex)?.id, timelineView.getPlayheadPosition()))
@@ -1311,8 +1465,8 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         rotationSeekBar.progress = (degInt + 180).coerceIn(0, 360)
         rotationValueText.text = "${degInt}°"
 
-        val scalePct = (clip.scaleFactor * 100f).roundToInt().coerceIn(30, 300)
-        scaleSeekBar.progress = (scalePct - 30).coerceIn(0, 270)
+        val scalePct = (clip.scaleFactor * 100f).roundToInt().coerceIn(30, 400)
+        scaleSeekBar.progress = (scalePct - 30).coerceIn(0, 370)
         scaleValueText.text = "${scalePct}%"
     }
 
@@ -1344,6 +1498,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         applyClipTransformToPreview(clip)
         timelineView.setTimelineData(clips, selectedClipIndex, timelineView.getPlayheadPosition())
         updateClipInfoUi()
+        scheduleDraftSave()
         Toast.makeText(
             this,
             if (clip.isMirrored) "영상을 좌우반전했습니다." else "좌우반전을 해제했습니다.",
@@ -1362,6 +1517,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         timelineView.setTimelineData(clips, selectedClipIndex, timelineView.getPlayheadPosition())
         applyClipSpeedToPlayer(selectedClipIndex)
         updateClipInfoUi()
+        scheduleDraftSave()
         Toast.makeText(
             this,
             if (nowMuted) "선택한 클립을 음소거했습니다." else "선택한 클립 소리를 켰습니다.",
@@ -1429,6 +1585,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         aspectRatioOption = all[nextIdx]
         ratioBadgeButton.text = "비율: ${aspectRatioOption.label}"
         updateAspectContainerRatio()
+        scheduleDraftSave()
     }
 
     @OptIn(UnstableApi::class)
@@ -1465,7 +1622,19 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     }
 
     private fun rebuildPlayerPlaylist(targetTimelineMs: Long, autoPlay: Boolean) {
+        rebuildPlayerPlaylistInternal(targetTimelineMs, autoPlay, forceResetEffects = false, saveDraft = true)
+    }
+
+    private fun rebuildPlayerPlaylistInternal(
+        targetTimelineMs: Long,
+        autoPlay: Boolean,
+        forceResetEffects: Boolean,
+        saveDraft: Boolean = true
+    ) {
         if (clips.isEmpty()) return
+        val needsEffects = clips.any { it.mosaics.isNotEmpty() }
+        ensurePlayerEffectsMode(needsEffects, forceRecreate = needsEffects && forceResetEffects)
+
         val mediaItems = clips.map { clip ->
             MediaItem.Builder()
                 .setMediaId(clip.id)
@@ -1479,15 +1648,27 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                 .build()
         }
 
-        mosaicPreview.update(clips, player.currentTimeline)
-        player.setMediaItems(mediaItems)
-        player.prepare()
-
         val totalMs = TimelineOperations.totalDurationMs(clips)
         val clampedTimelineMs = targetTimelineMs.coerceIn(0L, totalMs)
+        val startPlacement = TimelineOperations.findPlacementAt(clips, clampedTimelineMs)
+        val startIndex = startPlacement?.index ?: 0
+        val startOffsetMs = if (startPlacement != null) {
+            val offsetTimelineMs = (clampedTimelineMs - startPlacement.timelineStartMs).coerceAtLeast(0L)
+            (offsetTimelineMs * startPlacement.clip.speed).roundToLong()
+                .coerceIn(0L, startPlacement.clip.trimmedSourceDurationMs)
+        } else {
+            0L
+        }
+
+        mosaicPreview.update(clips, player.currentTimeline)
+        // Atomically set media items with target window/position to avoid decoding clip 0
+        // and immediately abort-seeking on every split/trim.
+        player.setMediaItems(mediaItems, startIndex, startOffsetMs)
+        player.prepare()
+        applyClipSpeedToPlayer(startIndex)
+
         timelineView.setTimelineData(clips, selectedClipIndex, clampedTimelineMs)
         updateAspectContainerRatio()
-        seekPlayerToTimelineMs(clampedTimelineMs)
         updateTimeLabel(clampedTimelineMs, totalMs)
         updateClipInfoUi()
         syncSpeedPanelToSelectedClip()
@@ -1495,6 +1676,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         updateUndoButtonState()
         updateMosaicPreview()
         if (::mosaicEditor.isInitialized) mosaicEditor.refresh()
+        if (saveDraft) scheduleDraftSave(userEdit = false)
 
         if (autoPlay) {
             player.play()
@@ -1507,8 +1689,18 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         val offsetInClipSourceMs = (offsetTimelineMs * placement.clip.speed).roundToLong()
             .coerceIn(0L, placement.clip.trimmedSourceDurationMs)
 
-        if (updateClipPlayback) applyClipSpeedToPlayer(placement.index)
+        // Media3 1.4.1 VideoSink drops video frames (audio-only black screen) when seeking
+        // backward across clipped MediaItems with VideoEffects attached. Reset the effects
+        // pipeline cleanly on non-scrub backward cross-clip jumps or restarts from STATE_ENDED.
+        if (videoEffectsEnabled && !isScrubbing &&
+            (placement.index < player.currentMediaItemIndex || player.playbackState == Player.STATE_ENDED)
+        ) {
+            rebuildPlayerPlaylistInternal(targetTimelineMs = timelineMs, autoPlay = false, forceResetEffects = true)
+            return
+        }
+
         player.seekTo(placement.index, offsetInClipSourceMs)
+        if (updateClipPlayback) applyClipSpeedToPlayer(placement.index)
     }
 
     private fun applyClipSpeedToPlayer(clipIndex: Int) {
@@ -1530,8 +1722,8 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         player.pause()
         if (player.currentMediaItemIndex != selectedClipIndex) {
             val target = TimelineOperations.placements(clips)[selectedClipIndex].timelineStartMs
-            player.seekTo(selectedClipIndex, 0L)
             timelineView.setPlayheadPosition(target)
+            seekPlayerToTimelineMs(target)
             updateTimeLabel(target, TimelineOperations.totalDurationMs(clips))
         }
         applyClipSpeedToPlayer(selectedClipIndex)
@@ -1561,8 +1753,12 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                 timelineView.setPlayheadPosition(0L)
                 seekPlayerToTimelineMs(0L)
             }
-            val currentPlacement = TimelineOperations.findPlacementAt(clips, timelineView.getPlayheadPosition())
+            val playhead = timelineView.getPlayheadPosition()
+            val currentPlacement = TimelineOperations.findPlacementAt(clips, playhead)
             if (currentPlacement != null) {
+                if (player.currentMediaItemIndex != currentPlacement.index || player.playbackState == Player.STATE_IDLE) {
+                    seekPlayerToTimelineMs(playhead)
+                }
                 applyClipSpeedToPlayer(currentPlacement.index)
             }
             player.play()
@@ -1669,9 +1865,21 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     }
     override fun mosaicCommit(clips: List<VideoClip>, render: Boolean) {
         this.clips = clips
+        val needsEffects = clips.any { it.mosaics.isNotEmpty() }
+        if (needsEffects != videoEffectsEnabled) {
+            draftOverwriteProtected = false
+            rebuildPlayerPlaylistInternal(
+                targetTimelineMs = timelineView.getPlayheadPosition(),
+                autoPlay = false,
+                forceResetEffects = false,
+                saveDraft = true
+            )
+            return
+        }
         updateMosaicPreview(render)
         timelineView.setTimelineData(clips, selectedClipIndex, timelineView.getPlayheadPosition())
         updateClipInfoUi()
+        scheduleDraftSave()
     }
     override fun mosaicSourceToView(clip: VideoClip): Matrix {
         val fit = minOf(playerView.width.toFloat() / clip.width, playerView.height.toFloat() / clip.height)
@@ -1685,16 +1893,25 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
 
     private fun showExportDialog() {
         player.pause()
+        saveCurrentDraft(sync = true)
         EditorExportDialogs.showExportOptionsDialog(this, clips, aspectRatioOption)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        saveCurrentDraft(sync = true)
     }
 
     override fun onResume() {
         super.onResume()
         mainHandler.post(progressTicker)
+        EditorExportDialogs.attachExportUi(this)
     }
 
     override fun onPause() {
         super.onPause()
+        EditorExportDialogs.detachExportUi(this)
+        saveCurrentDraft(sync = true)
         mainHandler.removeCallbacks(progressTicker)
         if (::player.isInitialized) {
             player.pause()
@@ -1703,6 +1920,8 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
 
     override fun onDestroy() {
         super.onDestroy()
+        EditorExportDialogs.detachExportUi(this)
+        mainHandler.removeCallbacks(debouncedDraftSave)
         mainHandler.removeCallbacks(progressTicker)
         if (::player.isInitialized) {
             player.release()

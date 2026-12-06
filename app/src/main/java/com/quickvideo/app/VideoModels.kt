@@ -77,6 +77,10 @@ data class ClipPlacement(
 )
 
 object TimelineOperations {
+    const val MIN_SCALE_FACTOR = 0.3f
+    const val MAX_SCALE_FACTOR = 4.0f
+    const val MIN_POSITION = -1f
+    const val MAX_POSITION = 1f
 
     fun placements(clips: List<VideoClip>): List<ClipPlacement> {
         var cursor = 0L
@@ -356,14 +360,14 @@ object TimelineOperations {
         var normRot = rotationDegrees % 360f
         if (normRot > 180f) normRot -= 360f
         if (normRot <= -180f) normRot += 360f
-        val clampedScale = scaleFactor.coerceIn(0.3f, 4.0f)
+        val clampedScale = scaleFactor.coerceIn(MIN_SCALE_FACTOR, MAX_SCALE_FACTOR)
         val mutable = clips.toMutableList()
         mutable[index] = mutable[index].copy(
             rotationDegrees = normRot,
             scaleFactor = clampedScale,
             isMirrored = isMirrored,
-            positionX = positionX.coerceIn(-1f, 1f),
-            positionY = positionY.coerceIn(-1f, 1f)
+            positionX = positionX.coerceIn(MIN_POSITION, MAX_POSITION),
+            positionY = positionY.coerceIn(MIN_POSITION, MAX_POSITION)
         )
         return mutable
     }

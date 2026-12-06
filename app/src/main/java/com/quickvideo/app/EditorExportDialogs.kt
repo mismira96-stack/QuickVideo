@@ -15,6 +15,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -171,13 +172,97 @@ object EditorExportDialogs {
         EditorUi.show(dialog, activity)
     }
 
-    private fun startExportProcess(
-        activity: Activity,
-        clips: List<VideoClip>,
-        resolution: ExportResolution,
-        fps: ExportFps,
-        aspectRatioOption: AspectRatioOption
-    ) {
+    private var activeActivity: Activity? = null
+    private var activeListener: ((VideoExportManager.State) -> Unit)? = null
+    private var activeProgressDialog: AlertDialog? = null
+    private var activePercentView: TextView? = null
+    private var activeProgressBar: ProgressBar? = null
+    private var activeCompleteDialog: AlertDialog? = null
+    private var detachingCompleteDialog = false
+
+    fun attachExportUi(activity: Activity) {
+        detachExportUi(activity)
+        activeActivity = activity
+        val listener: (VideoExportManager.State) -> Unit = { state ->
+            handleExportState(activity, state)
+        }
+        activeListener = listener
+        VideoExportManager.addListener(listener)
+    }
+
+    fun detachExportUi(activity: Activity) {
+        if (activeActivity !== activity) return
+        activeListener?.let { VideoExportManager.removeListener(it) }
+        activeListener = null
+        activeActivity = null
+        dismissProgressDialog()
+        dismissCompleteDialogWithoutConsuming()
+        runCatching { activity.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    private fun handleExportState(activity: Activity, state: VideoExportManager.State) {
+        if (activeActivity !== activity || activity.isFinishing || activity.isDestroyed) {
+            dismissProgressDialog()
+            return
+        }
+        when (state) {
+            is VideoExportManager.State.Idle -> {
+                dismissProgressDialog()
+                activity.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            is VideoExportManager.State.Running -> {
+                activity.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                ensureProgressDialog(activity)
+                activePercentView?.text = "${state.percent}%"
+                activeProgressBar?.progress = state.percent
+            }
+            is VideoExportManager.State.Completed -> {
+                dismissProgressDialog()
+                activity.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (activeCompleteDialog?.isShowing != true) {
+                    activeCompleteDialog = showExportCompleteDialog(
+                        activity = activity,
+                        savedUri = state.savedUri,
+                        fileName = state.fileName,
+                        onUserDismiss = { VideoExportManager.consumeTerminalState() }
+                    )
+                }
+            }
+            is VideoExportManager.State.Failed -> {
+                dismissProgressDialog()
+                activity.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val terminal = VideoExportManager.consumeTerminalState()
+                if (terminal is VideoExportManager.State.Failed) {
+                    Toast.makeText(activity, terminal.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun dismissProgressDialog() {
+        runCatching {
+            if (activeProgressDialog?.isShowing == true) {
+                activeProgressDialog?.dismiss()
+            }
+        }
+        activeProgressDialog = null
+        activePercentView = null
+        activeProgressBar = null
+    }
+
+    private fun dismissCompleteDialogWithoutConsuming() {
+        detachingCompleteDialog = true
+        runCatching {
+            if (activeCompleteDialog?.isShowing == true) {
+                activeCompleteDialog?.dismiss()
+            }
+        }
+        activeCompleteDialog = null
+        detachingCompleteDialog = false
+    }
+
+    private fun ensureProgressDialog(activity: Activity) {
+        if (activeProgressDialog?.isShowing == true) return
         fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 
         val box = LinearLayout(activity).apply {
@@ -195,7 +280,8 @@ object EditorExportDialogs {
         }
         box.addView(title)
         box.addView(TextView(activity).apply {
-            text = "완료될 때까지 앱을 열어 두세요."
+            text = "저장 중 화면이 꺼지지 않으며, 편집 내용은 자동 임시저장돼요."
+            gravity = Gravity.CENTER
             setTextColor(EditorUi.secondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(0, dp(8), 0, 0)
@@ -224,7 +310,6 @@ object EditorExportDialogs {
         }
         box.addView(bar)
 
-        var cancelExport: (() -> Unit)? = null
         val progressDialog = AlertDialog.Builder(activity)
             .setView(box)
             .setCancelable(false)
@@ -236,42 +321,45 @@ object EditorExportDialogs {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setPadding(dp(16), dp(8), dp(16), dp(8))
             setOnClickListener {
-                cancelExport?.invoke()
-                progressDialog.dismiss()
+                VideoExportManager.cancel()
                 Toast.makeText(activity, "저장이 취소되었습니다.", Toast.LENGTH_SHORT).show()
             }
             EditorUi.button(this, activity)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         box.addView(cancelBtn)
-        EditorUi.show(progressDialog, activity)
 
-        cancelExport = VideoExporter.exportProject(
-            context = activity,
+        activePercentView = percentView
+        activeProgressBar = bar
+        activeProgressDialog = progressDialog
+        EditorUi.show(progressDialog, activity)
+    }
+
+    private fun startExportProcess(
+        activity: Activity,
+        clips: List<VideoClip>,
+        resolution: ExportResolution,
+        fps: ExportFps,
+        aspectRatioOption: AspectRatioOption
+    ) {
+        if (activeActivity !== activity) {
+            attachExportUi(activity)
+        }
+        VideoExportManager.start(
+            context = activity.applicationContext,
             clips = clips,
             resolution = resolution,
             fps = fps,
-            aspectRatio = aspectRatioOption,
-            callback = object : VideoExporter.Callback {
-                override fun onProgress(percent: Int) {
-                    percentView.text = "${percent}%"
-                    bar.progress = percent
-                }
-
-                override fun onSuccess(savedUri: Uri, fileName: String) {
-                    progressDialog.dismiss()
-                    showExportCompleteDialog(activity, savedUri, fileName)
-                }
-
-                override fun onError(message: String) {
-                    progressDialog.dismiss()
-                    Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
-                }
-            }
+            aspectRatio = aspectRatioOption
         )
     }
 
-    internal fun showExportCompleteDialog(activity: Activity, savedUri: Uri, fileName: String): AlertDialog {
+    internal fun showExportCompleteDialog(
+        activity: Activity,
+        savedUri: Uri,
+        fileName: String,
+        onUserDismiss: (() -> Unit)? = null
+    ): AlertDialog {
         fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 
         val box = LinearLayout(activity).apply {
@@ -413,6 +501,12 @@ object EditorExportDialogs {
         btnRow.addView(doneBtn)
         box.addView(btnRow)
 
+        dialog.setOnDismissListener {
+            if (!detachingCompleteDialog) {
+                activeCompleteDialog = null
+                onUserDismiss?.invoke()
+            }
+        }
         EditorUi.show(dialog, activity)
         return dialog
     }
