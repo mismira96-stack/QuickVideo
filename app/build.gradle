@@ -11,8 +11,8 @@ android {
         applicationId "com.photolab.quickvideo"
         minSdk 29
         targetSdk 36
-        versionCode 10
-        versionName "1.0.9"
+        versionCode 11
+        versionName "1.0.10"
         testInstrumentationRunner "com.quickvideo.app.EditorReviewInstrumentation"
     }
 
@@ -41,6 +41,8 @@ android {
 }
 
 dependencies {
+    implementation "com.google.android.play:app-update:2.1.0"
+    implementation "androidx.activity:activity:1.9.3"
     implementation "androidx.core:core-ktx:1.15.0"
     implementation "androidx.appcompat:appcompat:1.7.0"
     implementation "androidx.activity:activity-ktx:1.9.3"

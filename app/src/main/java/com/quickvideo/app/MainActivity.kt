@@ -4,12 +4,16 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
@@ -53,15 +57,33 @@ class MainActivity : AppCompatActivity() {
     private lateinit var videoCountBadge: TextView
     private lateinit var resumeDraftCard: LinearLayout
     private lateinit var resumeDraftMeta: TextView
+    private lateinit var partialPermBanner: LinearLayout
 
     private val selectedVideos = mutableListOf<GalleryVideoItem>()
     private var galleryItems: List<GalleryListItem> = emptyList()
     private lateinit var adapter: DateGroupedVideoAdapter
+    private var loadVideosJob: Job? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val debouncedMediaReload = Runnable {
+        if (hasVideoPermission()) loadVideos(showSpinner = false)
+    }
+    private val mediaStoreObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            super.onChange(selfChange)
+            mainHandler.removeCallbacks(debouncedMediaReload)
+            mainHandler.postDelayed(debouncedMediaReload, 350L)
+        }
+    }
+    private var mediaObserverRegistered = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        loadVideos()
+        updatePartialPermissionBanner()
+        if (hasVideoPermission()) {
+            registerMediaObserver()
+            loadVideos(showSpinner = galleryItems.isEmpty())
+        }
     }
 
     private val systemPickerLauncher = registerForActivityResult(
@@ -82,9 +104,41 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshResumeDraftBanner()
-        if (hasVideoPermission() && galleryItems.isEmpty()) {
-            loadVideos()
+        updatePartialPermissionBanner()
+        registerMediaObserver()
+        if (hasVideoPermission()) {
+            loadVideos(showSpinner = galleryItems.isEmpty())
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        unregisterMediaObserver()
+        mainHandler.removeCallbacks(debouncedMediaReload)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        unregisterMediaObserver()
+        mainHandler.removeCallbacks(debouncedMediaReload)
+    }
+
+    private fun registerMediaObserver() {
+        if (mediaObserverRegistered || !hasVideoPermission()) return
+        runCatching {
+            contentResolver.registerContentObserver(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                true,
+                mediaStoreObserver
+            )
+            mediaObserverRegistered = true
+        }
+    }
+
+    private fun unregisterMediaObserver() {
+        if (!mediaObserverRegistered) return
+        runCatching { contentResolver.unregisterContentObserver(mediaStoreObserver) }
+        mediaObserverRegistered = false
     }
 
     private fun setupUi() {
@@ -164,6 +218,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         topBar.addView(pickerBtn)
+        topBar.addView(AppInfoEntry.button(this))
 
         mainColumn.addView(topBar)
 
@@ -269,6 +324,51 @@ class MainActivity : AppCompatActivity() {
         }
         resumeDraftCard.addView(dismissDraftBtn)
         mainColumn.addView(resumeDraftCard)
+
+        // Android 14+ partial media access notice (newly recorded videos won't appear in MediaStore until allowed)
+        partialPermBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#23202E"))
+                setStroke(dp(1), Color.parseColor("#473E66"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(dp(12), dp(4), dp(12), dp(4))
+            }
+        }
+        partialPermBanner.addView(TextView(this).apply {
+            text = "일부 동영상만 허용됨 · 새 영상이 안 보이면 전체 허용해 주세요"
+            setTextColor(Color.parseColor("#D4CBE8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            includeFontPadding = false
+            maxLines = 2
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        })
+        partialPermBanner.addView(TextView(this).apply {
+            text = "권한 변경"
+            setTextColor(EditorUi.accent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            minHeight = dp(34)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#2C354C"))
+            }
+            setOnClickListener { requestVideoPermission() }
+        })
+        mainColumn.addView(partialPermBanner)
 
         // Content area
         val contentFrame = FrameLayout(this).apply {
@@ -553,9 +653,28 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
+    private fun hasPartialVideoPermissionOnly(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            ) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.READ_MEDIA_VIDEO
+            ) != PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun updatePartialPermissionBanner() {
+        if (!::partialPermBanner.isInitialized) return
+        partialPermBanner.visibility = if (hasPartialVideoPermissionOnly()) View.VISIBLE else View.GONE
+    }
+
     private fun checkPermissionAndLoad() {
+        updatePartialPermissionBanner()
         if (hasVideoPermission()) {
-            loadVideos()
+            registerMediaObserver()
+            loadVideos(showSpinner = true)
         } else {
             emptyContainer.visibility = View.VISIBLE
             emptyTitle.text = getString(R.string.permission_required)
@@ -565,15 +684,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadVideos() {
-        loadingBar.visibility = View.VISIBLE
+    private fun loadVideos(showSpinner: Boolean = true) {
+        if (showSpinner && galleryItems.isEmpty()) {
+            loadingBar.visibility = View.VISIBLE
+        }
         emptyContainer.visibility = View.GONE
-        lifecycleScope.launch {
+        loadVideosJob?.cancel()
+        loadVideosJob = lifecycleScope.launch {
             val items = VideoRepository.loadVideosGroupedByDate(this@MainActivity)
             loadingBar.visibility = View.GONE
+            val changed = items != galleryItems
             galleryItems = items
             val videoCount = items.count { it is GalleryListItem.VideoEntry }
             videoCountBadge.text = "전체 ${videoCount}개"
+
+            // Prune deleted videos from current selection if any vanished externally
+            val validIds = items.mapNotNull { (it as? GalleryListItem.VideoEntry)?.video?.id }.toHashSet()
+            val removed = selectedVideos.removeAll { it.id !in validIds }
 
             if (items.isEmpty()) {
                 emptyContainer.visibility = View.VISIBLE
@@ -584,10 +711,12 @@ class MainActivity : AppCompatActivity() {
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                     )
                 }
+                if (changed) adapter.submitList(emptyList())
             } else {
                 emptyContainer.visibility = View.GONE
-                adapter.submitList(items)
+                if (changed) adapter.submitList(items)
             }
+            if (removed) updateSelectionUi()
         }
     }
 

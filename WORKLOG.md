@@ -1,5 +1,12 @@
 # QuickCut worklog
 
+## 2026-12-08 — 1.0.10 / code 11 새 촬영 영상 즉시 표시 · 실시간 갤러리 갱신 (실기기 설치)
+
+- 앱이 백그라운드에 열려 있던 상태에서 새로 촬영·저장한 영상이 갤러리 목록에 바로 뜨지 않던 문제 수정.
+- **`MainActivity.kt`**: `onResume()`의 `galleryItems.isEmpty()` 조건 제거해 복귀 시 항상 조용히 새로고침(변경 없을 시 리스트 재바인딩 생략), `MediaStore.Video.Media.EXTERNAL_CONTENT_URI` `ContentObserver`(350ms 디바운스)로 촬영·인덱싱 완료 즉시 실시간 반영, 안드로이드 14+ 일부 허용(`READ_MEDIA_VISUAL_USER_SELECTED`) 전용 안내·`권한 변경` 배너 추가.
+- **`VideoRepository.kt`**: `DATE_ADDED DESC, DATE_MODIFIED DESC` 조회 및 `maxOf(modified, added)` 기준 정렬로 방금 촬영·다운로드·추출한 영상이 항상 `오늘` 최상단에 표시되도록 개선.
+- 검증: `VideoRepositoryTest` 2건 포함 JVM 25개 PASS, `lintVitalRelease`·`assembleRelease` 통과. 실기기(`SM_F971N` / `R5KL503VHQR`)에 `1.0.10-debug`(**퀵컷 테스트**) 직접 설치 완료. 실기기 확인 후 Play `alpha` 반영 예정.
+
 ## 2026-12-06 — 1.0.9 / code 10 Play Store Alpha 출시 제출 완료 (자동 임시저장 · 최근 편집 이어하기 · 분할 재생 수정)
 
 - 상세 릴리스 문서: [docs/releases/1.0.9.md](docs/releases/1.0.9.md), [1~3차 교차 리뷰 및 수정 기록](REVIEW_ANTIGRAVITY_1.0.9_2026-12-06.md).
@@ -60,3 +67,5 @@
 - Android 검증 runner: `com.photolab.quickvideo.debug.test/com.quickvideo.app.EditorReviewInstrumentation`.
 - `-e fixture true` 인수를 주면 AndroidTest APK에만 포함한 합성 540×960/12초 영상으로 분할/삭제/Undo, 실패·취소 정리, 확대·이동 저장 프레임 비교를 실행합니다. `sourceUri` 인수도 지원하지만 일반 사용자 영상에는 고정된 fixture 설정을 사용하지 마세요.
 - 실기기에서 확인 후 출시하는 사용자 지시를 유지합니다. 완료된 테스트 범위와 미검증 사항은 상세 worklog에 기록합니다.
+
+- 2026-12-08 Codex 앱 정보·업데이트 작업 완료: 상세는 [WORKLOG_2026-12-08.md](WORKLOG_2026-12-08.md) 및 [리뷰 요청](REVIEW_REQUEST_App_Update_2026-12-08.md).

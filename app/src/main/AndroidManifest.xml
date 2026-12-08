@@ -18,6 +18,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.QuickVideo">
 
+        <activity android:name=".AppInfoActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

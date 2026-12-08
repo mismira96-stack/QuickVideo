@@ -1,0 +1,24 @@
+<resources>
+    <string name="update_info">App info</string>
+    <string name="update_back">Back</string>
+    <string name="update_version">Current version %1$s</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking Google Play…</string>
+    <string name="update_current">You have the latest version available to you.</string>
+    <string name="update_start">Update</string>
+    <string name="update_available">An update is available. You can keep using the app while it downloads.</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_background">Downloading in the background. You can return to the app.</string>
+    <string name="update_progress">Downloading · %1$d%%</string>
+    <string name="update_restart">Restart to apply</string>
+    <string name="update_ready">Ready to install. Save your edits before restarting the app.</string>
+    <string name="update_installing">Applying update…</string>
+    <string name="update_store">View on Google Play</string>
+    <string name="update_store_only">Check Google Play for the update.</string>
+    <string name="update_test_build">This is a test build. Check the released app on Google Play.</string>
+    <string name="update_failed">Could not check for updates. Try again or open Google Play.</string>
+    <string name="update_cancelled">Update cancelled. You can check again whenever you want.</string>
+    <string name="update_store_failed">Could not open Google Play.</string>
+    <string name="update_privacy">Privacy policy</string>
+    <string name="update_link_failed">Could not open the link.</string>
+</resources>

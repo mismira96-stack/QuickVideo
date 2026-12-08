@@ -1,0 +1,24 @@
+<resources>
+    <string name="update_info">앱 정보</string>
+    <string name="update_back">뒤로</string>
+    <string name="update_version">현재 버전 %1$s</string>
+    <string name="update_check">업데이트 확인</string>
+    <string name="update_checking">Google Play에서 확인 중이에요…</string>
+    <string name="update_current">현재 받을 수 있는 최신 버전이에요.</string>
+    <string name="update_start">업데이트하기</string>
+    <string name="update_available">새 버전이 있어요. 다운로드 중에도 앱을 사용할 수 있어요.</string>
+    <string name="update_downloading">다운로드 중</string>
+    <string name="update_background">백그라운드에서 다운로드 중이에요. 앱으로 돌아가도 괜찮아요.</string>
+    <string name="update_progress">다운로드 중 · %1$d%%</string>
+    <string name="update_restart">다시 시작해 적용</string>
+    <string name="update_ready">설치 준비가 끝났어요. 편집 중인 내용을 저장한 뒤 다시 시작해 주세요.</string>
+    <string name="update_installing">업데이트 적용 중</string>
+    <string name="update_store">Play 스토어에서 확인</string>
+    <string name="update_store_only">Play 스토어에서 업데이트를 확인해 주세요.</string>
+    <string name="update_test_build">테스트 버전이에요. 출시 앱의 업데이트는 Play 스토어에서 확인해 주세요.</string>
+    <string name="update_failed">업데이트를 확인하지 못했어요. 다시 시도하거나 Play 스토어에서 확인해 주세요.</string>
+    <string name="update_cancelled">업데이트를 취소했어요. 원할 때 다시 확인해 주세요.</string>
+    <string name="update_store_failed">Play 스토어를 열 수 없어요.</string>
+    <string name="update_privacy">개인정보 처리방침</string>
+    <string name="update_link_failed">링크를 열 수 없어요.</string>
+</resources>

@@ -60,7 +60,7 @@ object VideoRepository {
             MediaStore.Video.Media.SIZE
         )
 
-        val sortOrder = "${MediaStore.Video.Media.DATE_MODIFIED} DESC, ${MediaStore.Video.Media.DATE_ADDED} DESC"
+        val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} DESC, ${MediaStore.Video.Media.DATE_MODIFIED} DESC"
 
         context.contentResolver.query(
             collection,
@@ -89,7 +89,7 @@ object VideoRepository {
                 val name = cursor.getString(nameCol) ?: "video_$id.mp4"
                 val modified = cursor.getLong(modCol)
                 val added = cursor.getLong(addCol)
-                val timestampSec = if (modified > 0L) modified else added
+                val timestampSec = resolveDisplayTimestampSec(modified, added)
                 val width = cursor.getInt(widthCol).let { if (it > 0) it else 1080 }
                 val height = cursor.getInt(heightCol).let { if (it > 0) it else 1920 }
 
@@ -107,7 +107,12 @@ object VideoRepository {
                 )
             }
         }
+        result.sortByDescending { it.dateAddedSec }
         return result
+    }
+
+    internal fun resolveDisplayTimestampSec(dateModifiedSec: Long, dateAddedSec: Long): Long {
+        return maxOf(dateModifiedSec.coerceAtLeast(0L), dateAddedSec.coerceAtLeast(0L))
     }
 
     private fun probeDurationMs(context: Context, uri: Uri): Long {
