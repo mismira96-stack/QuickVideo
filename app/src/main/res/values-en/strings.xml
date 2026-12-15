@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">QuickCut</string>
+    <string name="permission_required">Allow access to videos to load your video list.</string>
+    <string name="grant_permission">Allow access</string>
+    <string name="empty_videos">No videos saved on this device.</string>
+    <string name="start_edit">Start editing</string>
+    <string name="privacy_policy">Privacy policy</string>
+    <string name="privacy_policy_open_failed">Could not open the privacy policy in a web browser.</string>
 </resources>

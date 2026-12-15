@@ -21,4 +21,5 @@
     <string name="update_store_failed">Could not open Google Play.</string>
     <string name="update_privacy">Privacy policy</string>
     <string name="update_link_failed">Could not open the link.</string>
+    <string name="update_store_short">Play Store</string>
 </resources>

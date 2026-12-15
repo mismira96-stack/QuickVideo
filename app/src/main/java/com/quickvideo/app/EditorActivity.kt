@@ -56,6 +56,7 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 
+@OptIn(UnstableApi::class)
 class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
 
     companion object {

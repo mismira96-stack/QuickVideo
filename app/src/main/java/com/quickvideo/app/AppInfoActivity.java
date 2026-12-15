@@ -139,12 +139,17 @@ public final class AppInfoActivity extends ComponentActivity {
             case DOWNLOADING: label = R.string.update_downloading; detail = R.string.update_background; enabled = false; break;
             case READY: label = R.string.update_restart; detail = R.string.update_ready; break;
             case INSTALLING: label = R.string.update_installing; detail = R.string.update_installing; enabled = false; break;
-            case STORE_ONLY: label = R.string.update_store; detail = R.string.update_store_only; break;
+            case STORE_ONLY: detail = R.string.update_store_only; enabled = false; break;
             case RETRY: detail = R.string.update_failed; break;
         }
         statusText.setText(message == null ? getString(detail) : message);
         action.setText(label); action.setEnabled(enabled); action.setAlpha(enabled ? 1f : .55f);
-        storeLink.setVisibility(value == AppUpdateState.Status.STORE_ONLY ? View.GONE : View.VISIBLE);
+        boolean emphasized = value == AppUpdateState.Status.AVAILABLE || value == AppUpdateState.Status.READY;
+        GradientDrawable actionBackground = shape(emphasized ? AppUpdateBrand.ACCENT : android.graphics.Color.TRANSPARENT, 14);
+        if (!emphasized) actionBackground.setStroke(dp(1), (AppUpdateBrand.SECONDARY & 0x00ffffff) | 0x55000000);
+        action.setBackground(actionBackground);
+        action.setTextColor(emphasized ? 0xffffffff : AppUpdateBrand.SECONDARY);
+        storeLink.setVisibility(View.VISIBLE);
     }
     private void openStore() {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + AppUpdateBrand.STORE_PACKAGE))
@@ -171,7 +176,7 @@ public final class AppInfoActivity extends ComponentActivity {
         back.setContentDescription(getString(R.string.update_back)); back.setOnClickListener(v -> finish());
         header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
         header.addView(text(getString(R.string.update_info), 20, AppUpdateBrand.TEXT)); body.addView(header);
-        TextView name = text(AppUpdateBrand.NAME, 27, AppUpdateBrand.TEXT); name.setTypeface(null, Typeface.BOLD);
+        TextView name = text(getString(R.string.app_name), 27, AppUpdateBrand.TEXT); name.setTypeface(null, Typeface.BOLD);
         name.setPadding(0, dp(28), 0, dp(8)); body.addView(name);
         TextView version = text(getString(R.string.update_version, AppInfoEntry.version(this)), 14, AppUpdateBrand.SECONDARY);
         body.addView(version);
@@ -180,9 +185,18 @@ public final class AppInfoActivity extends ComponentActivity {
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2); cp.topMargin = dp(28); body.addView(card, cp);
         statusText = text(getString(R.string.update_checking), 15, AppUpdateBrand.TEXT);
         statusText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); card.addView(statusText);
-        action = button(getString(R.string.update_check), true); action.setOnClickListener(v -> performAction());
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, -2); ap.topMargin = dp(20); card.addView(action, ap);
-        storeLink = button(getString(R.string.update_store), false); storeLink.setOnClickListener(v -> openStore()); body.addView(storeLink);
+        action = button(getString(R.string.update_check), false); action.setOnClickListener(v -> performAction());
+        LinearLayout actions = new LinearLayout(this);
+        boolean stacked = getResources().getConfiguration().screenWidthDp < 360 || getResources().getConfiguration().fontScale > 1.2f;
+        actions.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2); rowParams.topMargin = dp(20); card.addView(actions, rowParams);
+        LinearLayout.LayoutParams ap = stacked ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1f);
+        actions.addView(action, ap);
+        storeLink = button(getString(R.string.update_store_short), false); storeLink.setOnClickListener(v -> openStore());
+        GradientDrawable storeBackground = shape(android.graphics.Color.TRANSPARENT, 14);
+        storeBackground.setStroke(dp(1), (AppUpdateBrand.SECONDARY & 0x00ffffff) | 0x55000000); storeLink.setBackground(storeBackground);
+        LinearLayout.LayoutParams sp = stacked ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1f);
+        if (stacked) sp.topMargin = dp(10); else sp.leftMargin = dp(10); actions.addView(storeLink, sp);
         int privacy = getResources().getIdentifier("privacy_policy_url", "string", getPackageName());
         if (privacy != 0) {
             int disclosure = getResources().getIdentifier("privacy_policy_disclosure", "string", getPackageName());

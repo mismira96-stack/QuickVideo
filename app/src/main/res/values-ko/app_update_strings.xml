@@ -21,4 +21,5 @@
     <string name="update_store_failed">Play 스토어를 열 수 없어요.</string>
     <string name="update_privacy">개인정보 처리방침</string>
     <string name="update_link_failed">링크를 열 수 없어요.</string>
+    <string name="update_store_short">Play 스토어</string>
 </resources>

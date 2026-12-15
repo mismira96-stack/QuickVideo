@@ -1,6 +1,6 @@
 package com.quickvideo.app;
 final class AppUpdateBrand {
-    static final String NAME = "QuickCut", STORE_PACKAGE = "com.photolab.quickvideo";
+    static final String NAME = "퀵컷", STORE_PACKAGE = "com.photolab.quickvideo";
     static final int BACKGROUND = 0xff10131c;
     static final int SURFACE = 0xff222427;
     static final int ACCENT = 0xff014eea;

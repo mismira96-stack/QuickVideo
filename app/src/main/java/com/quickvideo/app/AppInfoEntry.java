@@ -16,14 +16,14 @@ public final class AppInfoEntry {
         catch (Exception missing) { return "—"; }
     }
     public static TextView button(Activity a) {
-        TextView t = new TextView(a); t.setText("⋯"); t.setTextSize(25); t.setTextColor(AppUpdateBrand.SECONDARY);
+        TextView t = new TextView(a); t.setText("⋮"); t.setTextSize(25); t.setTextColor(AppUpdateBrand.SECONDARY);
         t.setGravity(Gravity.CENTER); t.setContentDescription(a.getString(R.string.update_info));
         t.setClickable(true); t.setFocusable(true);
         t.setLayoutParams(new LinearLayout.LayoutParams(dp(a,48), dp(a,48)));
         t.setOnClickListener(v -> open(a)); return t;
     }
     public static void bind(Activity a, TextView button) {
-        button.setText("⋯"); button.setTextSize(25); button.setContentDescription(a.getString(R.string.update_info));
+        button.setText("⋮"); button.setTextSize(25); button.setContentDescription(a.getString(R.string.update_info));
         button.setMinWidth(dp(a,48)); button.setMinHeight(dp(a,48));
         android.view.ViewGroup.LayoutParams lp = button.getLayoutParams(); lp.height=dp(a,48); button.setLayoutParams(lp);
         button.setOnClickListener(v -> open(a));

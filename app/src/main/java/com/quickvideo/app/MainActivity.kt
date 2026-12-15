@@ -14,11 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
-import android.text.SpannableString
-import android.text.Spanned
 import android.text.TextUtils
-import android.text.method.LinkMovementMethod
-import android.text.style.ClickableSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -195,16 +191,17 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(videoCountBadge)
 
         val pickerBtn = TextView(this).apply {
-            text = "+ 파일 선택"
+            text = "+"
+            contentDescription = "파일 선택"
             setTextColor(EditorUi.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            typeface = Typeface.DEFAULT
             includeFontPadding = false
             gravity = Gravity.CENTER
             setPadding(dp(14), 0, dp(14), 0)
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(36)
+                dp(48),
+                dp(48)
             )
             background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
@@ -225,20 +222,7 @@ class MainActivity : AppCompatActivity() {
         // Subtitle instruction bar
         val subHintBar = TextView(this).apply {
             val hint = "날짜별 동영상을 1개 또는 여러 개 순서대로 눌러 바로 편집하세요"
-            val policyLabel = getString(R.string.privacy_policy)
-            text = SpannableString("$hint\n$policyLabel").apply {
-                setSpan(object : ClickableSpan() {
-                    override fun onClick(widget: View) {
-                        val policyUri = Uri.parse(getString(R.string.privacy_policy_url))
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW, policyUri))
-                        } catch (_: ActivityNotFoundException) {
-                            Toast.makeText(this@MainActivity, R.string.privacy_policy_open_failed, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }, hint.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            movementMethod = LinkMovementMethod.getInstance()
+            text = hint
             setTextColor(Color.parseColor("#9BA7C0"))
             setLinkTextColor(EditorUi.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -704,7 +688,7 @@ class MainActivity : AppCompatActivity() {
 
             if (items.isEmpty()) {
                 emptyContainer.visibility = View.VISIBLE
-                emptyTitle.text = "기기에 저장된 동영상이 없습니다.\n우측 상단 '+ 파일 선택'으로 영상을 불러올 수 있습니다."
+                emptyTitle.text = "기기에 저장된 동영상이 없습니다.\n우측 상단 '+'로 영상을 불러올 수 있습니다."
                 permissionButton.text = "동영상 파일 직접 선택"
                 permissionButton.setOnClickListener {
                     systemPickerLauncher.launch(
