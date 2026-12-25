@@ -1,5 +1,37 @@
 # QuickCut worklog
 
+## Codex — 1.0.12 안티 변경 리뷰
+
+- **3차 모니터링 완료:** 안티의 2차 지적 P1/P2/P3 수정 및 새 회귀 테스트 반영 확인. Debug/Release 각각 40 tests 실패·오류 0, 릴리스 필수 lint 작업 성공. Drive 최신/최종 APK와 로컬 debug APK가 SHA-256 `5B626326...`로 동일함을 확인. 현재 검토 범위에서 새 확정적 차단 결함은 발견하지 못했으며 사용자 실기기 확인은 남아 있다. 최신 판단은 상세 리뷰의 3차 확인 절 참조. Codex는 문서만 갱신했고 출시하지 않음.
+
+- **2차 후속 확인:** 안티의 ID/URI/요청 세대 검증, LiteRT 교체 후 ELF 16384 정렬, 원본 전체를 사용하는 트림 복원 미리보기 보완 확인. 추가로 자동 재생 전환 시 음악 패널 대상 미갱신(P1), trim 후 인덱스 기반 체크 상태 오매핑(P2), 원본 전체 길이 혼용(P3)을 상세 리뷰 및 요청 문서에 기록. Release 테스트 XML 39건 실패 0, 단말 E2E 미수행. 아래 최초 리뷰 결과는 당시 스냅샷 기준.
+
+- [음악 구간·트림 변경 리뷰](REVIEW_ANTIGRAVITY_1.0.12.md)에 P1 2건(분석 대상 삭제 후 다른 영상에 결과 적용 가능, TFLite JNI ELF 4KB 정렬)과 P2 1건(잘린 구간 복원 드래그 미리보기 제한)을 기록.
+- Debug/Release 테스트 작업 성공, Release 38 tests / failures 0. 단말 재현·16KB 환경 추론 검증은 미수행.
+- 구현/의존성/버전/APK/Drive/Play는 변경하지 않고 리뷰 문서만 작성. P1 해결과 사용자 실기기 확인 후 배포 권장.
+
+## 2026-12-25 — 1.0.12 / code 13 Play Store 프로덕션 출시 제출 완료 (온디바이스 YAMNet `음악 구간` · 분할 점프 바 · 좌/우 트림 개선)
+
+- 상세 릴리스 문서: [docs/releases/1.0.12.md](docs/releases/1.0.12.md), [Codex 1~3차 교차 리뷰](REVIEW_ANTIGRAVITY_1.0.12.md).
+
+- **온디바이스 `음악 구간` 자동 감지 & VLLO 스타일 인라인 패널 (`musicdetector/*`, `MusicCuts.kt`, `MusicCutPanelController.kt`)**:
+  - Google AudioSet **YAMNet**(`assets/yamnet.tflite`, Apache 2.0) + TensorFlow Lite(`2.16.1`)로 오프라인 오디오 분석(`MediaExtractor` + `MediaCodec` → 16kHz 모노 리샘플링 `PcmWindows` → `480ms` hop `Yamnet.score` → 히스테리시스 세그멘테이션 `0.36/0.20`, 최소 `1.2s`, 공백 보정 `1.5s`).
+  - 기존 기본 회색 `AlertDialog` 팝업을 제거하고, 편집기 다크/블루 톤(`EditorUi.surface`)에 맞춘 **하단 인라인 `음악 구간` 패널**로 교체해 영상 미리보기와 타임라인을 가리지 않고 작업 가능.
+  - **`VlloTimelineView.kt`**: 패널이 열리면 선택 클립 위에 감지된 음악 구간을 민트(`#34D399`) 하이라이트 바 + 경계선으로 실시간 표시.
+  - 구간별 가로 칩(`✓` 체크 토글 + `♪1 00:12–01:04` 탭 시 즉시 점프·재탭 시 재생/일시정지), URI 단위 분석 캐시, 인라인 진행바·취소, 원탭 **`경계 분할 (N곳)`** 및 **`음악만 남기기 (M개)`**(둘 다 `↶ 취소` 지원).
+- **분할 클립 1줄 점프 바 (`EditorActivity.kt`, `MusicCutPanelController.kt`)**:
+  - 클립 2개 이상일 때 타임라인 위 1줄 점프 바(`#1 0:18`, `♪ #2 0:54`...) 자동 표시 — 1탭 즉시 점프, 재탭 재생/일시정지, 캐시된 음악 클립 `♪` 배지 표시.
+- **타임라인 왼쪽·오른쪽 트림 핸들 드래그 수정 (`VlloTimelineView.kt`, `EditorActivity.kt`)**:
+  - 왼쪽/오른쪽 핸들 드래그 시 반대쪽 끝을 고정해 1:1 손가락 트래킹, 필름스트립 `trimStartMs` 오프셋, 터치 반경 `28dp` 확대 + Android Q+ 좌우 40dp 제스처 제외, 80ms 쓰로틀 실시간 프리뷰 시크 및 `↶ 취소` 스냅샷 추가.
+- **Codex 1차 리뷰([REVIEW_ANTIGRAVITY_1.0.12.md](REVIEW_ANTIGRAVITY_1.0.12.md)) P1 2건·P2 1건 및 미리보기 화면 확보 반영**:
+  - **[P1 16KB 호환]** `org.tensorflow:tensorflow-lite:2.16.1` → `com.google.ai.edge.litert:litert:1.4.2` 교체. 릴리스 APK ELF64 실측 확인: `arm64-v8a` / `x86_64` 모두 `LOAD_align=16384,16384,16384` (16KB 통과).
+  - **[P1 분석 귀속]** `MusicCutTargetResolver` + `requestGeneration` 도입해 분석 중 원본 삭제·다른 영상 전환 시 교차 바인딩/지연 진행률 갱신 차단, 분할/남기기 실행 직전 클립 ID·URI 재검증 및 회귀 단위 테스트 추가.
+  - **[P2 트림 복원 미리보기]** 이미 자른 클립을 핸들로 바깥쪽 복원 드래그 시 임시 unclipped 소스로 실시간 프레임 미리보기 제공 후 종료 시 전체 플레이리스트 복원.
+  - **[UI 공간 확보]** `음악 구간`/`배속`/`회전/크기` 패널이 열릴 때 `cutTrimBar`(및 `음악 구간` 중 `clipJumpScroll`) 자동 숨김 + 헤더 1줄화·점프 바 슬림화로 미리보기 높이 ~120dp 확보.
+  - **[Codex 2차 리뷰 P1/P2/P3 해결]** `onMediaItemTransition` 시 음악 패널 동기화 + `resolveActionTarget`에 `selectedIndex` 일치 조건 추가, `VisibleMusicSpan` 불변 원본 키(`sourceStartMs..sourceEndMs`) 기반 체크·포커스 상태 유지(트림 시 체크 밀림 방지), `clipDurationByKindMs`로 선택 클립 트림·배속 기준 요약 시간 통일.
+- 검증 & 제출: 전체 JVM 단위 테스트(40건 PASS), `lintVitalRelease`, `bundleRelease`, AAB 16KB ELF64 정렬(`16384`) 및 `jarsigner -verify` 통과 후 `QuickCut-1.0.12-code13-release.aab`(`18,632,732 bytes`, `SHA-256: F61F9002...`)를 Play Store **`production`** 트랙에 `status: completed` 커밋 완료 (Edit ID `15833146463191776980`, `changesNotSentForReview: false`, 라이브 재조회 확인).
+- Google Drive 최신 테스트 APK(`QuickCut-1.0.12-code13-final-20261225.apk`, `SHA-256: 5B626326...`) 동기화 완료.
+
 ## 2026-12-15 — 프로덕션 액세스 신청 접수
 
 - 12명 이상 / 추가 14일 비공개 테스트 조건 충족을 Play Console에서 확인하고 사용자 제공 경험·피드백 및 기존 수정 기록으로 4단계 설문 제출.

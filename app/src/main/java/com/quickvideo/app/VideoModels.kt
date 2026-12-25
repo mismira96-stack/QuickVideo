@@ -154,6 +154,36 @@ object TimelineOperations {
     }
 
     /**
+     * Splits a specific clip at an exact source-video timestamp (ms).
+     */
+    internal fun splitAtSource(
+        clips: List<VideoClip>,
+        clipIndex: Int,
+        splitSourceMs: Long
+    ): Pair<List<VideoClip>, Int>? {
+        val clip = clips.getOrNull(clipIndex) ?: return null
+        if (splitSourceMs - clip.trimStartMs < VideoClip.MIN_CLIP_SOURCE_MS ||
+            clip.trimEndMs - splitSourceMs < VideoClip.MIN_CLIP_SOURCE_MS
+        ) {
+            return null
+        }
+
+        val leftClip = clip.copy(
+            id = UUID.randomUUID().toString(),
+            trimEndMs = splitSourceMs
+        )
+        val rightClip = clip.copy(
+            id = UUID.randomUUID().toString(),
+            trimStartMs = splitSourceMs
+        )
+
+        val mutable = clips.toMutableList()
+        mutable[clipIndex] = leftClip
+        mutable.add(clipIndex + 1, rightClip)
+        return mutable to (clipIndex + 1)
+    }
+
+    /**
      * VLLO "첨부터 (From Very Start)":
      * If the current clip's start was trimmed (trimStartMs > 0), restores trimStartMs back to 0L.
      * Moves playhead to the start of the current clip (or 0L if already at clip start).

@@ -113,6 +113,35 @@ class VlloTimelineView(context: Context) : View(context) {
         strokeWidth = density
         pathEffect = android.graphics.DashPathEffect(floatArrayOf(3f * density, 3f * density), 0f)
     }
+    private val musicSelectedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#3634D399")
+        style = Paint.Style.FILL
+    }
+    private val musicUnselectedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1434D399")
+        style = Paint.Style.FILL
+    }
+    private val musicSelectedBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#34D399")
+        style = Paint.Style.FILL
+    }
+    private val musicFocusedBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#5EEAD4")
+        style = Paint.Style.FILL
+    }
+    private val musicUnselectedBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#5534D399")
+        style = Paint.Style.FILL
+    }
+    private val musicBoundaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#CC34D399")
+        strokeWidth = 1.25f * density
+    }
+
+    private var musicOverlayClipIndex: Int = -1
+    private var musicOverlayRangesMs: List<Pair<Long, Long>> = emptyList()
+    private var musicOverlaySelected: Set<Int> = emptySet()
+    private var musicOverlayFocused: Int = -1
 
     private val clipStripBitmaps = HashMap<String, List<Bitmap>>()
     private var thumbJob: Job? = null
@@ -131,6 +160,32 @@ class VlloTimelineView(context: Context) : View(context) {
     private var initialTrimEndMs = 0L
     private var activeTrimStartMs = 0L
     private var activeTrimEndMs = 0L
+    private var trimInitialViewportMs = 0L
+    private var trimInitialClipEndTimelineMs = 0L
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && width > 0 && height > 0) {
+            // Prevent Android edge back-swipe gestures from intercepting left/right trim handles.
+            val edgeBand = (40f * density).toInt().coerceAtMost(width / 3)
+            systemGestureExclusionRects = listOf(
+                Rect(0, 0, edgeBand, height),
+                Rect(width - edgeBand, 0, width, height)
+            )
+        }
+    }
+
+    companion object {
+        /**
+         * Keeps the clip's right edge stationary on screen while dragging the left trim handle,
+         * so the left handle tracks the user's finger 1:1 instead of staying frozen at the playhead.
+         */
+        internal fun computeLeftTrimViewportCenterMs(
+            initialViewportMs: Long,
+            initialClipEndTimelineMs: Long,
+            newClipEndTimelineMs: Long
+        ): Long = initialViewportMs - (initialClipEndTimelineMs - newClipEndTimelineMs)
+    }
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
@@ -199,6 +254,28 @@ class VlloTimelineView(context: Context) : View(context) {
             listener?.onClipSelected(index)
             invalidate()
         }
+    }
+
+    fun setMusicOverlay(
+        clipIndex: Int,
+        timelineRangesMs: List<Pair<Long, Long>>,
+        selectedIndices: Set<Int>,
+        focusedIndex: Int = -1
+    ) {
+        musicOverlayClipIndex = clipIndex
+        musicOverlayRangesMs = timelineRangesMs
+        musicOverlaySelected = selectedIndices
+        musicOverlayFocused = focusedIndex
+        invalidate()
+    }
+
+    fun clearMusicOverlay() {
+        if (musicOverlayClipIndex == -1 && musicOverlayRangesMs.isEmpty()) return
+        musicOverlayClipIndex = -1
+        musicOverlayRangesMs = emptyList()
+        musicOverlaySelected = emptySet()
+        musicOverlayFocused = -1
+        invalidate()
     }
 
     private fun ensureClipThumbnails(targetClips: List<VideoClip>) {
@@ -288,19 +365,28 @@ class VlloTimelineView(context: Context) : View(context) {
             canvas.clipPath(clipPath)
             canvas.drawRect(clipRect, clipBgPaint)
 
-            // Draw thumbnail filmstrip inside clip
+            // Draw thumbnail filmstrip inside clip (offset by trimStartMs so left-trimming visually shifts frames)
             val frames = clipStripBitmaps[placement.clip.uri.toString()]
             if (!frames.isNullOrEmpty()) {
                 val cellWidth = trackBottom - trackTop
-                var frameIdx = floor(-leftX / cellWidth).toInt().coerceAtLeast(0)
-                var curX = leftX + frameIdx * cellWidth
+                val trimStartShiftPx = ((placement.clip.trimStartMs / placement.clip.speed.coerceIn(0.25f, 2.0f)) / 1000f) * pxPerSecond
+                val stripOriginX = leftX - trimStartShiftPx
+                var frameIdx = floor((maxOf(leftX, 0f) - stripOriginX) / cellWidth).toInt().coerceAtLeast(0)
+                var curX = stripOriginX + frameIdx * cellWidth
                 val visibleRight = minOf(rightX, w)
                 while (curX < visibleRight) {
                     val bmp = frames[frameIdx % frames.size]
-                    val dst = RectF(curX, trackTop, (curX + cellWidth).coerceAtMost(rightX), trackBottom)
-                    val srcWidth = ((dst.width() / cellWidth) * bmp.width).toInt().coerceAtLeast(1)
-                    val src = Rect(0, 0, srcWidth.coerceAtMost(bmp.width), bmp.height)
-                    canvas.drawBitmap(bmp, src, dst, null)
+                    val dstLeft = curX.coerceAtLeast(leftX)
+                    val dstRight = (curX + cellWidth).coerceAtMost(rightX)
+                    if (dstRight > dstLeft) {
+                        val fracStart = ((dstLeft - curX) / cellWidth).coerceIn(0f, 1f)
+                        val fracEnd = ((dstRight - curX) / cellWidth).coerceIn(fracStart, 1f)
+                        val srcLeft = (fracStart * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+                        val srcRight = (fracEnd * bmp.width).toInt().coerceIn(srcLeft + 1, bmp.width)
+                        val src = Rect(srcLeft, 0, srcRight, bmp.height)
+                        val dst = RectF(dstLeft, trackTop, dstRight, trackBottom)
+                        canvas.drawBitmap(bmp, src, dst, null)
+                    }
                     curX += cellWidth
                     frameIdx++
                 }
@@ -308,6 +394,39 @@ class VlloTimelineView(context: Context) : View(context) {
 
             // Slight dark gradient/tint for readability
             canvas.drawColor(if (placement.index == selectedClipIndex) 0x18000000 else 0x48000000)
+
+            // Music segment highlights on the analyzed clip when the Music Segments panel is open
+            if (placement.index == musicOverlayClipIndex && musicOverlayRangesMs.isNotEmpty()) {
+                val barHeight = 4f * density
+                for ((idx, range) in musicOverlayRangesMs.withIndex()) {
+                    val segLeft = msToX(range.first, centerX).coerceIn(leftX, rightX)
+                    val segRight = msToX(range.second, centerX).coerceIn(segLeft, rightX)
+                    if (segRight - segLeft < 1f) continue
+                    val isChecked = idx in musicOverlaySelected
+                    val isFocused = idx == musicOverlayFocused
+                    canvas.drawRect(
+                        segLeft,
+                        trackTop,
+                        segRight,
+                        trackBottom,
+                        if (isChecked) musicSelectedFillPaint else musicUnselectedFillPaint
+                    )
+                    val barPaint = when {
+                        isFocused -> musicFocusedBarPaint
+                        isChecked -> musicSelectedBarPaint
+                        else -> musicUnselectedBarPaint
+                    }
+                    canvas.drawRect(segLeft, trackTop, segRight, trackTop + barHeight, barPaint)
+                    if (isChecked) {
+                        if (segLeft > leftX + 2f) {
+                            canvas.drawLine(segLeft, trackTop, segLeft, trackBottom, musicBoundaryPaint)
+                        }
+                        if (segRight < rightX - 2f) {
+                            canvas.drawLine(segRight, trackTop, segRight, trackBottom, musicBoundaryPaint)
+                        }
+                    }
+                }
+            }
 
             // Draw clip number & speed/duration/mute/rotation badge inside clip
             val label = buildString {
@@ -454,22 +573,30 @@ class VlloTimelineView(context: Context) : View(context) {
                 if (sel != null && event.y in (trackTop - 16f * density)..(trackBottom + 16f * density)) {
                     val leftX = msToX(sel.timelineStartMs, centerX)
                     val rightX = msToX(sel.timelineEndMs, centerX)
-                    val hitRadius = 24f * density
+                    val hitRadius = 28f * density
+                    val leftDist = abs(event.x - leftX)
+                    val rightDist = abs(event.x - rightX)
+                    val hitLeft = leftDist <= hitRadius
+                    val hitRight = rightDist <= hitRadius
 
-                    if (abs(event.x - leftX) <= hitRadius) {
+                    if (hitLeft && (!hitRight || leftDist <= rightDist)) {
                         touchMode = TouchMode.TRIM_LEFT
                         initialTrimStartMs = sel.clip.trimStartMs
                         initialTrimEndMs = sel.clip.trimEndMs
                         activeTrimStartMs = initialTrimStartMs
                         activeTrimEndMs = initialTrimEndMs
+                        trimInitialViewportMs = visibleCenterMs
+                        trimInitialClipEndTimelineMs = sel.timelineEndMs
                         listener?.onScrubStart()
                         return true
-                    } else if (abs(event.x - rightX) <= hitRadius) {
+                    } else if (hitRight) {
                         touchMode = TouchMode.TRIM_RIGHT
                         initialTrimStartMs = sel.clip.trimStartMs
                         initialTrimEndMs = sel.clip.trimEndMs
                         activeTrimStartMs = initialTrimStartMs
                         activeTrimEndMs = initialTrimEndMs
+                        trimInitialViewportMs = visibleCenterMs
+                        trimInitialClipEndTimelineMs = sel.timelineEndMs
                         listener?.onScrubStart()
                         return true
                     }
@@ -526,8 +653,14 @@ class VlloTimelineView(context: Context) : View(context) {
                             activeTrimEndMs
                         )
                         placements = TimelineOperations.placements(clips)
-                        viewportCenterMs = null
-                        playheadMs = placements[selectedClipIndex].timelineStartMs
+                        val updated = placements[selectedClipIndex]
+                        // Anchor right edge on screen so left handle moves 1:1 under the user's finger.
+                        viewportCenterMs = computeLeftTrimViewportCenterMs(
+                            initialViewportMs = trimInitialViewportMs,
+                            initialClipEndTimelineMs = trimInitialClipEndTimelineMs,
+                            newClipEndTimelineMs = updated.timelineEndMs
+                        )
+                        playheadMs = updated.timelineStartMs
                         listener?.onClipTrimChanged(
                             selectedClipIndex,
                             activeTrimStartMs,
@@ -554,8 +687,10 @@ class VlloTimelineView(context: Context) : View(context) {
                             activeTrimEndMs
                         )
                         placements = TimelineOperations.placements(clips)
-                        viewportCenterMs = null
-                        playheadMs = placements[selectedClipIndex].timelineEndMs
+                        val updated = placements[selectedClipIndex]
+                        // Anchor left edge on screen so right handle moves 1:1 under the user's finger.
+                        viewportCenterMs = trimInitialViewportMs
+                        playheadMs = updated.timelineEndMs
                         listener?.onClipTrimChanged(
                             selectedClipIndex,
                             activeTrimStartMs,
@@ -589,6 +724,7 @@ class VlloTimelineView(context: Context) : View(context) {
                     }
 
                     TouchMode.TRIM_LEFT, TouchMode.TRIM_RIGHT -> {
+                        viewportCenterMs = null
                         if (isDragging) {
                             listener?.onClipTrimChanged(
                                 selectedClipIndex,

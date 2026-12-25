@@ -182,4 +182,44 @@ class TimelineOperationsTest {
         assertEquals(1920, landW)
         assertEquals(1080, landH)
     }
+
+    @Test
+    fun leftTrimHandleAnchorsRightEdgeAndUpdatesTrimStartCorrectly() {
+        val initial = listOf(sampleClip(10_000L))
+
+        // Dragging left handle right by 2.5s trims start to 2_500ms and shrinks timeline end from 10_000 to 7_500ms
+        val trimmedIn = TimelineOperations.updateClipTrim(initial, 0, 2_500L, 10_000L)
+        assertEquals(2_500L, trimmedIn[0].trimStartMs)
+        assertEquals(10_000L, trimmedIn[0].trimEndMs)
+        assertEquals(7_500L, TimelineOperations.totalDurationMs(trimmedIn))
+
+        // Viewport center shifts by -2_500ms so right edge stays fixed on screen and left handle moves +2_500ms under finger
+        val shiftedViewportIn = VlloTimelineView.computeLeftTrimViewportCenterMs(
+            initialViewportMs = 0L,
+            initialClipEndTimelineMs = 10_000L,
+            newClipEndTimelineMs = 7_500L
+        )
+        assertEquals(-2_500L, shiftedViewportIn)
+        assertEquals(10_000L, 7_500L - shiftedViewportIn) // right edge offset unchanged
+        assertEquals(2_500L, 0L - shiftedViewportIn) // left handle moved +2_500ms right
+
+        // Extending left handle back out by 1s (from 2_500ms -> 1_500ms) shifts viewport center forward by +1_000ms
+        val extendedOut = TimelineOperations.updateClipTrim(trimmedIn, 0, 1_500L, 10_000L)
+        assertEquals(1_500L, extendedOut[0].trimStartMs)
+        assertEquals(8_500L, TimelineOperations.totalDurationMs(extendedOut))
+        val shiftedViewportOut = VlloTimelineView.computeLeftTrimViewportCenterMs(
+            initialViewportMs = 0L,
+            initialClipEndTimelineMs = 7_500L,
+            newClipEndTimelineMs = 8_500L
+        )
+        assertEquals(1_000L, shiftedViewportOut)
+        assertEquals(7_500L, 8_500L - shiftedViewportOut) // right edge stays fixed
+        assertEquals(-1_000L, 0L - shiftedViewportOut) // left handle moved -1_000ms left
+
+        // Clamping respects 0L lower bound and MIN_CLIP_SOURCE_MS minimum clip length
+        val clampedLow = TimelineOperations.updateClipTrim(trimmedIn, 0, -500L, 10_000L)
+        assertEquals(0L, clampedLow[0].trimStartMs)
+        val clampedHigh = TimelineOperations.updateClipTrim(trimmedIn, 0, 9_950L, 10_000L)
+        assertEquals(10_000L - VideoClip.MIN_CLIP_SOURCE_MS, clampedHigh[0].trimStartMs)
+    }
 }

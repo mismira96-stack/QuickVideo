@@ -24,6 +24,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
@@ -44,6 +45,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.quickvideo.app.musicdetector.AudioSegment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +72,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     private lateinit var transformOverlayView: VlloTransformOverlayView
     private lateinit var timelineView: VlloTimelineView
     private lateinit var mosaicEditor: MosaicEditor
+    private lateinit var musicCutPanel: MusicCutPanelController
     private val mosaicPreview = MosaicPreviewState()
     private val mosaicEffects = MosaicEffect.create { mosaicPreview.regions(it) }
     private var videoEffectsEnabled = false
@@ -79,6 +82,10 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     private lateinit var playPauseButton: TextView
     private lateinit var clipInfoBadge: TextView
     private lateinit var undoButton: TextView
+    private lateinit var clipJumpScroll: HorizontalScrollView
+    private lateinit var clipJumpRow: LinearLayout
+    private lateinit var cutTrimBar: LinearLayout
+    private var lastClipJumpKey: String = ""
 
     // Bottom action bar dynamic buttons
     private lateinit var speedActionIcon: EditorToolIconView
@@ -89,6 +96,8 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     private lateinit var mirrorActionLabel: TextView
     private lateinit var muteActionIcon: EditorToolIconView
     private lateinit var muteActionLabel: TextView
+    private lateinit var musicActionIcon: EditorToolIconView
+    private lateinit var musicActionLabel: TextView
 
     // Speed Sub-Panel views
     private lateinit var speedPanel: LinearLayout
@@ -115,6 +124,12 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     private var lastScrubSeekUptimeMs = 0L
     private var scrubLastTargetIndex = -1
     private var scrubCrossedBackward = false
+    private var isTrimGestureActive = false
+    private var trimBaseSourceStartMs = 0L
+    private var trimBaseSourceEndMs = 0L
+    private var trimInitialPlayerIndex = -1
+    private var trimPreviewUsesFullSource = false
+    private var lastTrimPreviewSeekUptimeMs = 0L
     private var draftOverwriteProtected = false
     private val debouncedDraftSave = Runnable { saveCurrentDraft(sync = false) }
 
@@ -197,6 +212,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                         if (playWhenReady) {
                             selectedClipIndex = idx
                             if (::timelineView.isInitialized) timelineView.selectClip(idx)
+                            if (::musicCutPanel.isInitialized) musicCutPanel.onTimelineStateChanged()
                         }
                         applyClipSpeedToPlayer(idx)
                         updateClipInfoUi()
@@ -564,6 +580,25 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         transportBar.addView(addClipBtn)
         root.addView(transportBar)
 
+        // 3.5. Compact Split-Clip Jump Bar (visible automatically whenever clips.size > 1)
+        clipJumpScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(Color.parseColor("#1B1D20"))
+            setPadding(dp(12), dp(2), dp(12), dp(2))
+            clipToPadding = false
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        clipJumpRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        clipJumpScroll.addView(clipJumpRow)
+        root.addView(clipJumpScroll)
+
         // 4. VLLO Multi-Clip Scrollable Timeline with Fixed Center Playhead
         timelineView = VlloTimelineView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -597,7 +632,11 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                 }
 
                 override fun onScrubEnd(timelineMs: Long, seek: Boolean) {
+                    val wasFullSource = trimPreviewUsesFullSource
                     isScrubbing = false
+                    isTrimGestureActive = false
+                    trimPreviewUsesFullSource = false
+                    lastTrimPreviewSeekUptimeMs = 0L
                     player.setSeekParameters(SeekParameters.EXACT)
                     val targetIdx = TimelineOperations.findPlacementAt(clips, timelineMs)?.index ?: -1
                     if (scrubLastTargetIndex >= 0 && targetIdx in clips.indices && targetIdx < scrubLastTargetIndex) {
@@ -606,7 +645,14 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                     val crossedBack = scrubCrossedBackward
                     scrubLastTargetIndex = -1
                     scrubCrossedBackward = false
-                    if (seek) {
+                    if (wasFullSource) {
+                        rebuildPlayerPlaylistInternal(
+                            targetTimelineMs = timelineMs,
+                            autoPlay = false,
+                            forceResetEffects = videoEffectsEnabled,
+                            saveDraft = false
+                        )
+                    } else if (seek) {
                         if (videoEffectsEnabled && crossedBack) {
                             rebuildPlayerPlaylistInternal(targetTimelineMs = timelineMs, autoPlay = false, forceResetEffects = true)
                         } else {
@@ -622,6 +668,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                     updateClipInfoUi()
                     syncSpeedPanelToSelectedClip()
                     syncTransformPanelToSelectedClip()
+                    if (::musicCutPanel.isInitialized) musicCutPanel.onTimelineStateChanged()
                 }
 
                 override fun onClipTrimChanged(
@@ -632,13 +679,89 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                     finished: Boolean
                 ) {
                     if (!finished) {
+                        val beforeClip = clips.getOrNull(index) ?: return
+                        if (!isTrimGestureActive) {
+                            if (newTrimStartMs == beforeClip.trimStartMs && newTrimEndMs == beforeClip.trimEndMs) {
+                                updateTimeLabel(previewTimelineMs, TimelineOperations.totalDurationMs(clips))
+                                updateClipInfoUi()
+                                return
+                            }
+                            isTrimGestureActive = true
+                            trimBaseSourceStartMs = beforeClip.trimStartMs
+                            trimBaseSourceEndMs = beforeClip.trimEndMs
+                            trimInitialPlayerIndex = player.currentMediaItemIndex
+                            trimPreviewUsesFullSource = false
+                            lastTrimPreviewSeekUptimeMs = 0L
+                            pushUndoSnapshot()
+                            player.setSeekParameters(SeekParameters(100_000L, 100_000L))
+                        }
+
                         clips = TimelineOperations.updateClipTrim(clips, index, newTrimStartMs, newTrimEndMs)
+                        val updatedClip = clips.getOrNull(index)
+                        val targetSourceMs = if (newTrimStartMs != trimBaseSourceStartMs) {
+                            newTrimStartMs
+                        } else {
+                            newTrimEndMs
+                        }
+                        val expandingBeyondBase =
+                            newTrimStartMs < trimBaseSourceStartMs || newTrimEndMs > trimBaseSourceEndMs
+
+                        // If restoring previously trimmed footage, temporarily load unclipped source
+                        // so live preview shows frames outside the initial ClippingConfiguration.
+                        if (expandingBeyondBase && !trimPreviewUsesFullSource && updatedClip?.uri != null) {
+                            trimPreviewUsesFullSource = true
+                            val fullItem = MediaItem.Builder()
+                                .setMediaId(updatedClip.id)
+                                .setUri(updatedClip.uri)
+                                .build()
+                            player.setMediaItems(
+                                listOf(fullItem),
+                                0,
+                                targetSourceMs.coerceIn(0L, updatedClip.sourceDurationMs)
+                            )
+                            player.prepare()
+                            applyClipTransformToPreview(updatedClip)
+                            lastTrimPreviewSeekUptimeMs = SystemClock.uptimeMillis()
+                        } else {
+                            val now = SystemClock.uptimeMillis()
+                            if (lastTrimPreviewSeekUptimeMs == 0L || now - lastTrimPreviewSeekUptimeMs >= 80L) {
+                                lastTrimPreviewSeekUptimeMs = now
+                                if (trimPreviewUsesFullSource && updatedClip != null && player.mediaItemCount > 0) {
+                                    player.seekTo(0, targetSourceMs.coerceIn(0L, updatedClip.sourceDurationMs))
+                                    applyClipTransformToPreview(updatedClip)
+                                } else if (index in 0 until player.mediaItemCount) {
+                                    val maxPreparedOffset = (trimBaseSourceEndMs - trimBaseSourceStartMs).coerceAtLeast(0L)
+                                    val seekOffsetMs = (targetSourceMs - trimBaseSourceStartMs).coerceIn(0L, maxPreparedOffset)
+                                    player.seekTo(index, seekOffsetMs)
+                                    updatedClip?.let { applyClipTransformToPreview(it) }
+                                }
+                            }
+                        }
                         updateTimeLabel(previewTimelineMs, TimelineOperations.totalDurationMs(clips))
                         updateClipInfoUi()
                     } else {
+                        val hadChange = isTrimGestureActive
+                        val wasFullSource = trimPreviewUsesFullSource
+                        val crossedBack = videoEffectsEnabled &&
+                            (wasFullSource || (trimInitialPlayerIndex >= 0 && index < trimInitialPlayerIndex))
+                        isTrimGestureActive = false
                         isScrubbing = false
-                        clips = TimelineOperations.updateClipTrim(clips, index, newTrimStartMs, newTrimEndMs)
-                        rebuildPlayerPlaylist(targetTimelineMs = previewTimelineMs, autoPlay = false)
+                        trimPreviewUsesFullSource = false
+                        lastTrimPreviewSeekUptimeMs = 0L
+                        trimInitialPlayerIndex = -1
+                        player.setSeekParameters(SeekParameters.EXACT)
+                        if (hadChange || wasFullSource) {
+                            clips = TimelineOperations.updateClipTrim(clips, index, newTrimStartMs, newTrimEndMs)
+                            rebuildPlayerPlaylistInternal(
+                                targetTimelineMs = previewTimelineMs,
+                                autoPlay = false,
+                                forceResetEffects = crossedBack,
+                                saveDraft = hadChange
+                            )
+                        } else {
+                            updateTimeLabel(previewTimelineMs, TimelineOperations.totalDurationMs(clips))
+                            updateClipInfoUi()
+                        }
                     }
                 }
             }
@@ -646,7 +769,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         root.addView(timelineView)
 
         // 5. Symmetrical 5-Button Cut/Trim Bar: [첨부터] [여기부터] [✂ 분할] [여기까지] [끝까지]
-        val cutTrimBar = LinearLayout(this).apply {
+        cutTrimBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), 0, dp(6), 0)
@@ -686,6 +809,36 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
 
         transformPanel = buildTransformControlPanel()
         root.addView(transformPanel)
+        musicCutPanel = MusicCutPanelController(
+            activity = this,
+            timelineView = timelineView,
+            host = object : MusicCutPanelController.Host {
+                override fun currentClips(): List<VideoClip> = clips
+                override fun selectedClipIndex(): Int = selectedClipIndex
+                override fun currentPlayheadMs(): Long = timelineView.getPlayheadPosition()
+                override fun onJumpToTimelineMs(timelineMs: Long, togglePlayIfAtTarget: Boolean) {
+                    if (togglePlayIfAtTarget) {
+                        togglePlayPause()
+                        return
+                    }
+                    player.pause()
+                    timelineView.setPlayheadPosition(timelineMs)
+                    seekPlayerToTimelineMs(timelineMs)
+                    updateTimeLabel(timelineMs, TimelineOperations.totalDurationMs(clips))
+                    updatePlayPauseIcon()
+                }
+                override fun onApplySplitBoundaries(clipIndex: Int, boundaries: List<Long>) {
+                    applyMusicSplitBoundaries(clipIndex, boundaries)
+                }
+                override fun onApplyKeepOnlyMusic(clipIndex: Int, segments: List<AudioSegment>) {
+                    applyKeepOnlyMusicSegments(clipIndex, segments)
+                }
+                override fun onPanelVisibilityChanged(open: Boolean) {
+                    updateClipInfoUi()
+                }
+            }
+        )
+        root.addView(musicCutPanel.panel)
         mosaicEditor = MosaicEditor(this, this, timelineView)
         previewStage.addView(mosaicEditor.overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(mosaicEditor.track, root.indexOfChild(cutTrimBar))
@@ -732,6 +885,13 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         actionBar.addView(muteBtnTriple.first)
 
         actionBar.addView(speedBtnTriple.first)
+
+        val musicBtnTriple = createVlloActionButton(EditorToolIconView.IconType.MUSIC_CUT, "음악 구간") {
+            toggleMusicCutPanel()
+        }
+        musicActionIcon = musicBtnTriple.second
+        musicActionLabel = musicBtnTriple.third
+        actionBar.addView(musicBtnTriple.first)
 
         root.addView(actionBar)
 
@@ -1409,6 +1569,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
      */
     private fun toggleSpeedPanel() {
         if (::mosaicEditor.isInitialized) mosaicEditor.close()
+        if (::musicCutPanel.isInitialized) musicCutPanel.close()
         if (speedPanel.visibility == View.VISIBLE) {
             speedPanel.visibility = View.GONE
         } else {
@@ -1416,6 +1577,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
             syncSpeedPanelToSelectedClip()
             speedPanel.visibility = View.VISIBLE
         }
+        updateEditorChromeForPanels()
     }
 
     /**
@@ -1427,6 +1589,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
 
     private fun setTransformMode(active: Boolean) {
         if (active && ::mosaicEditor.isInitialized) mosaicEditor.close()
+        if (active && ::musicCutPanel.isInitialized) musicCutPanel.close()
         isTransformModeActive = active
         if (active) {
             ensureSelectedClipForTransform()
@@ -1441,6 +1604,61 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
             applyClipTransformToPreview(clip)
         }
         updateClipInfoUi()
+    }
+
+    /**
+     * Tool Bar Action: 음악 구간 (YAMNet inline music segment detector & cutter)
+     */
+    private fun toggleMusicCutPanel() {
+        if (!::musicCutPanel.isInitialized) return
+        if (musicCutPanel.isOpen) {
+            musicCutPanel.close()
+            return
+        }
+        player.pause()
+        updatePlayPauseIcon()
+        if (::mosaicEditor.isInitialized) mosaicEditor.close()
+        speedPanel.visibility = View.GONE
+        setTransformMode(false)
+        musicCutPanel.open()
+    }
+
+    private fun applyMusicSplitBoundaries(clipIndex: Int, boundaries: List<Long>) {
+        if (clipIndex !in clips.indices || boundaries.isEmpty()) return
+        player.pause()
+        val beforePlacement = TimelineOperations.placements(clips).getOrNull(clipIndex)
+        pushUndoSnapshot()
+        val updated = MusicCuts.split(clips, clipIndex, boundaries)
+        if (updated.size == clips.size) {
+            Toast.makeText(this, "클립 안에 적용할 분할 지점이 없습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val splitCount = updated.size - clips.size
+        clips = updated
+        selectedClipIndex = clipIndex.coerceIn(0, clips.lastIndex)
+        val targetMs = if (beforePlacement != null) {
+            TimelineOperations.sourceToTimelineMs(beforePlacement, boundaries.first())
+        } else {
+            0L
+        }
+        rebuildPlayerPlaylist(targetTimelineMs = targetMs, autoPlay = false)
+        Toast.makeText(this, "음악 경계 ${splitCount}곳에서 분할했습니다.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyKeepOnlyMusicSegments(clipIndex: Int, segments: List<AudioSegment>) {
+        if (clipIndex !in clips.indices || segments.isEmpty()) return
+        player.pause()
+        val updated = MusicCuts.keepOnlySegments(clips, clipIndex, segments)
+        if (updated == null) {
+            Toast.makeText(this, "잘라낼 비음악 구간이 없습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pushUndoSnapshot()
+        clips = updated
+        selectedClipIndex = clipIndex.coerceIn(0, clips.lastIndex)
+        val targetMs = TimelineOperations.placements(clips).getOrNull(selectedClipIndex)?.timelineStartMs ?: 0L
+        rebuildPlayerPlaylist(targetTimelineMs = targetMs, autoPlay = false)
+        Toast.makeText(this, "음악 구간 ${segments.size}개만 남겼습니다.", Toast.LENGTH_SHORT).show()
     }
 
     private fun syncSpeedPanelToSelectedClip() {
@@ -1577,6 +1795,131 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         timelineView.setPlayheadPosition(target)
         seekPlayerToTimelineMs(target)
         updateTimeLabel(target, TimelineOperations.totalDurationMs(clips))
+        updatePlayPauseIcon()
+        updateClipInfoUi()
+    }
+
+    private fun jumpToClipIndex(index: Int) {
+        val placements = TimelineOperations.placements(clips)
+        val placement = placements.getOrNull(index) ?: return
+        val targetMs = placement.timelineStartMs
+        val alreadyHere = selectedClipIndex == index &&
+            abs(timelineView.getPlayheadPosition() - targetMs) < 350L
+        if (alreadyHere) {
+            togglePlayPause()
+            return
+        }
+        player.pause()
+        selectedClipIndex = index
+        timelineView.setTimelineData(clips, selectedClipIndex, targetMs)
+        seekPlayerToTimelineMs(targetMs)
+        updateTimeLabel(targetMs, TimelineOperations.totalDurationMs(clips))
+        updatePlayPauseIcon()
+        updateClipInfoUi()
+        syncSpeedPanelToSelectedClip()
+        syncTransformPanelToSelectedClip()
+        if (::musicCutPanel.isInitialized) musicCutPanel.onTimelineStateChanged()
+    }
+
+    private fun updateEditorChromeForPanels() {
+        if (!::cutTrimBar.isInitialized) return
+        val speedOpen = ::speedPanel.isInitialized && speedPanel.visibility == View.VISIBLE
+        val transformOpen = ::transformPanel.isInitialized && transformPanel.visibility == View.VISIBLE
+        val musicOpen = ::musicCutPanel.isInitialized && musicCutPanel.isOpen
+        val anySubPanelOpen = speedOpen || transformOpen || musicOpen
+        cutTrimBar.visibility = if (anySubPanelOpen) View.GONE else View.VISIBLE
+        refreshClipJumpBar()
+    }
+
+    private fun refreshClipJumpBar() {
+        if (!::clipJumpScroll.isInitialized) return
+        val musicOpen = ::musicCutPanel.isInitialized && musicCutPanel.isOpen
+        if (clips.size <= 1 || musicOpen) {
+            if (clipJumpScroll.visibility != View.GONE) {
+                clipJumpScroll.visibility = View.GONE
+            }
+            if (clips.size <= 1) {
+                clipJumpRow.removeAllViews()
+                lastClipJumpKey = ""
+            }
+            return
+        }
+
+        val musicFlags = BooleanArray(clips.size) { idx ->
+            ::musicCutPanel.isInitialized && musicCutPanel.isClipMusic(clips[idx])
+        }
+        val key = buildString {
+            append(selectedClipIndex)
+            for (i in clips.indices) {
+                append('|').append(clips[i].id)
+                append(':').append(clips[i].timelineDurationMs / 100L)
+                if (musicFlags[i]) append('M')
+            }
+        }
+        if (key == lastClipJumpKey && clipJumpScroll.visibility == View.VISIBLE) return
+        lastClipJumpKey = key
+
+        clipJumpScroll.visibility = View.VISIBLE
+        clipJumpRow.removeAllViews()
+        val mintColor = Color.parseColor("#34D399")
+        var selectedChipView: View? = null
+
+        for (i in clips.indices) {
+            val isSelected = i == selectedClipIndex
+            val isMusic = musicFlags[i]
+            val durLabel = TimelineOperations.formatDuration(clips[i].timelineDurationMs)
+            val chipText = if (isMusic) "♪ #${i + 1} $durLabel" else "#${i + 1} $durLabel"
+            val chip = TextView(this).apply {
+                text = chipText
+                setTextColor(
+                    when {
+                        isSelected -> Color.WHITE
+                        isMusic -> mintColor
+                        else -> Color.parseColor("#C2C8D0")
+                    }
+                )
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(
+                        when {
+                            isSelected -> EditorUi.selected
+                            isMusic -> Color.parseColor("#172C26")
+                            else -> Color.parseColor("#272A2E")
+                        }
+                    )
+                    setStroke(
+                        dp(1),
+                        when {
+                            isSelected -> EditorUi.accent
+                            isMusic -> Color.parseColor("#4D34D399")
+                            else -> Color.parseColor("#393D43")
+                        }
+                    )
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dp(5)
+                }
+                setOnClickListener { jumpToClipIndex(i) }
+            }
+            if (isSelected) selectedChipView = chip
+            clipJumpRow.addView(chip)
+        }
+
+        selectedChipView?.let { targetView ->
+            clipJumpScroll.post {
+                val targetX = (targetView.left - (clipJumpScroll.width - targetView.width) / 2).coerceAtLeast(0)
+                clipJumpScroll.smoothScrollTo(targetX, 0)
+            }
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -1677,6 +2020,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
         updateUndoButtonState()
         updateMosaicPreview()
         if (::mosaicEditor.isInitialized) mosaicEditor.refresh()
+        if (::musicCutPanel.isInitialized) musicCutPanel.onTimelineStateChanged()
         if (saveDraft) scheduleDraftSave(userEdit = false)
 
         if (autoPlay) {
@@ -1834,6 +2178,14 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
                 if (clip.isMuted) EditorUi.accent else Color.parseColor("#D8E0F2")
             )
         }
+        if (::musicActionIcon.isInitialized && ::musicCutPanel.isInitialized) {
+            val musicOpen = musicCutPanel.isOpen
+            musicActionIcon.setHighlighted(musicOpen)
+            musicActionLabel.setTextColor(
+                if (musicOpen) EditorUi.accent else Color.parseColor("#D8E0F2")
+            )
+        }
+        updateEditorChromeForPanels()
     }
 
     private fun updateMosaicPreview(render: Boolean = false) {
@@ -1855,6 +2207,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
     override val mosaicTimeMs: Long get() = timelineView.getPlayheadPosition()
     override fun mosaicCheckpoint() { player.pause(); pushUndoSnapshot() }
     override fun mosaicEnter() {
+        if (::musicCutPanel.isInitialized) musicCutPanel.close()
         speedPanel.visibility = View.GONE
         setTransformMode(false)
         ensureSelectedClipForTransform()
@@ -1921,6 +2274,7 @@ class EditorActivity : AppCompatActivity(), MosaicEditor.Host {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::musicCutPanel.isInitialized) musicCutPanel.close()
         EditorExportDialogs.detachExportUi(this)
         mainHandler.removeCallbacks(debouncedDraftSave)
         mainHandler.removeCallbacks(progressTicker)

@@ -18,7 +18,7 @@ class EditorToolIconView(
 
     enum class IconType {
         SPEED, ROTATE, MIRROR, MUTE_OFF, MUTE_ON, DELETE,
-        CUT_TO_START, CUT_BEFORE, SPLIT, CUT_AFTER, CUT_TO_END, DISTORTION
+        CUT_TO_START, CUT_BEFORE, SPLIT, CUT_AFTER, CUT_TO_END, DISTORTION, MUSIC_CUT
     }
 
     private val density = resources.displayMetrics.density
@@ -163,6 +163,16 @@ class EditorToolIconView(
                 canvas.drawRoundRect(bodyRect, 2f * u, 2f * u, strokePaint)
                 canvas.drawLine(10.5f * u, 10.5f * u, 10.5f * u, 16f * u, strokePaint)
                 canvas.drawLine(13.5f * u, 10.5f * u, 13.5f * u, 16f * u, strokePaint)
+            }
+
+            IconType.MUSIC_CUT -> {
+                // Beamed double eighth-note matching the thin line icon set
+                canvas.drawLine(9f * u, 16.5f * u, 9f * u, 6.5f * u, strokePaint)
+                canvas.drawLine(18f * u, 15f * u, 18f * u, 5f * u, strokePaint)
+                canvas.drawLine(9f * u, 6.5f * u, 18f * u, 5f * u, strokePaint)
+                canvas.drawLine(9f * u, 9.5f * u, 18f * u, 8f * u, strokePaint)
+                canvas.drawCircle(7f * u, 17f * u, 2.2f * u, strokePaint)
+                canvas.drawCircle(16f * u, 15.5f * u, 2.2f * u, strokePaint)
             }
         }
         canvas.restore()
